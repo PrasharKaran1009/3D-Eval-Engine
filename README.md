@@ -1,249 +1,202 @@
-# 3D Model Evaluation Leaderboard
+# 3D Model Evaluation Engine
 
-A comprehensive, state-of-the-art evaluation pipeline for benchmarking 3D generative models. The system combines **Subjective (Human/LLM in the loop)** and **Objective (Automated Analysis)** metrics, aggregating them through a **Multi-Criteria Decision Analysis (MCDA) Fusion Layer** to produce a definitive, multi-dimensional leaderboard.
-
-**🔗 Live demo (no install):** [`docs/` on GitHub Pages](https://YOUR-USERNAME.github.io/YOUR-REPO/) — the example run's leaderboard, charts, and an interactive **blind 3D pair voter** (rotate / zoom / wireframe), served fully static. *(Enable Pages → Settings → Pages → Source: `main` / `/docs`.)*
+A local-first evaluation and benchmarking pipeline for 3D generative models. The engine combines **Subjective Evaluation** (blind A/B pairwise human and/or VLM voting aggregated with Bradley-Terry MLE) and **Objective Geometry Analysis** (automated topology, watertightness, UV, texture, and symmetry extraction), fusing both signals through a configurable **Multi-Criteria Decision Analysis (MCDA) Fusion Layer** into a ranked, multi-dimensional leaderboard.
 
 ---
 
-## 🏗️ Architecture Overview
+## Problem Statement
 
-The system processes 3D model generation tasks through an 8-stage pipeline, maximizing efficiency via lazy generation and caching while ensuring rigorous evaluation.
-
-![3D Model Evaluation Leaderboard Architecture](./updated.png)
-
-### Build status — BYOM complete, BYOA is an open socket
-The **BYOM** path (bring your own meshes) runs end-to-end and the Setup Studio
-wizard drives it live:
-
-- **Registry** persists to `models.json` / `prompts.json` / `judge.json`
-  (`POST /api/registry`) — model ids are **stable by name**, so re-saving never
-  re-attaches old votes/cache to the wrong model.
-- **Input** uploads land canonically in `TEST CASES/<TC> GLB/` as
-  `TC<nnn>_<Name>.<ext>` (`POST /api/upload`), which is why the strict Layer 2
-  gate can stay strict.
-- **Scheduler** runs the real L2→L3→L4→L5→L5B pipeline (`POST /api/schedule`) —
-  objective scoring is part of the run, not a manual step, so a brand-new model
-  set can fuse a leaderboard as soon as it has votes.
-- **Fusion** exposes the full MCDA menu — hard constraints + optional Pareto +
-  **SAW / TOPSIS / PROMETHEE / VIKOR / ELECTRE** — configurable from the wizard
-  (`GET`/`POST /api/settings`, stored in `6 - Fusion Layer/settings.json`).
-- **Judging** supports Human, VLM, and Hybrid; `hybrid.py` resolves the
-  VLM-first-pass / human-review ballots into `final_votes.json`, which
-  `aggregate.py` now consumes. Blind pairs are **A/B side-randomized**
-  (deterministic per matchup) and the **prompt + reference images are shown to
-  the judge** so `prompt_alignment` is actually judgeable.
-
-**BYOA** (bring your own API) is the deliberate open circuit. Register a model
-with `source: "BYOA"` and the scheduler routes that cell through
-`4 - Generation Prep Scheduler/providers.py::BYOAGenerator` — a documented stub
-today. Implement its `resolve()` (the wiring points are spelled out inline) and
-the box energizes with **no scheduler changes**. Everything else — pairing,
-caching, voting, fusion, leaderboard — already flows around it.
+Evaluating generative 3D models on visuals alone misses broken geometry (non-manifold edges, holes, distorted UVs), while automated mesh statistics alone miss aesthetic fidelity and prompt alignment. Furthermore, naive pairwise benchmarking wastes compute by regenerating or re-analyzing the same model across every pair. This engine solves both problems with an $O(n \cdot k)$ per-`(test_case, model)` cache and a transparent, configurable Subjective + Objective MCDA fusion pipeline.
 
 ---
 
-## 🎬 Live demo & screenshots
+## Key Features
 
-The [`docs/`](./docs) folder is a **self-contained static export** of the example
-run — no Python, no backend — so it deploys free to GitHub Pages:
-
-| Page | What it shows |
-| :--- | :--- |
-| [`docs/index.html`](./docs/index.html) | Final leaderboard (podium + ranked table) and four charts (fused-score bars, per-parameter radar, cost-vs-quality scatter, objective-dimension breakdown), rendered from precomputed JSON. |
-| [`docs/viewer.html`](./docs/viewer.html) | The **blind pairwise voter** — two 3D models side-by-side (rotate / zoom / textured·shaded·wireframe), the generation prompt + reference images, and the ballot. Ships the *Mecha Dragon* test case (all 7 models, 21 matchups). |
-
-The 3D meshes are Draco-free **quantized + WebP-compressed** GLBs (the original
-~1 GB of assets → ~65 MB), so the plain `three.js` GLTFLoader renders them with
-no extra decoder. Leaderboard and charts aggregate **all five** test cases; the
-in-browser voter ships one test case to keep the demo repo light — the full
-five-case voter runs in the local app.
-
-> **Add screenshots/GIF here.** For the résumé, a short screen-capture of the
-> wizard → blind vote → leaderboard (or a couple of PNGs) reads better than any
-> link. Drop them in `docs/` and embed: `![demo](docs/screenshot.png)`.
+- **Dual Execution Modes:**
+  - **Benchmark Demo Mode:** Select any subset of the 7 bundled models (`M1`–`M7`) and 5 test cases (`TC001`–`TC005`) from `benchmark/catalog.json` with fixed model IDs that reuse the mesh cache across runs.
+  - **BYOM (Bring Your Own Models):** Register custom models with name-stable IDs, drag-and-drop `.glb`/`.gltf`/`.obj`/`.fbx` meshes or `.zip` archives directly in Setup Studio, and validate inputs through a strict Layer 2 pre-flight gate.
+  - **BYOA (Bring Your Own API) Extension Socket:** Registered `source: "BYOA"` models dispatch cleanly to `4 - Generation Prep Scheduler/providers.py::BYOAGenerator` (a documented stub ready to be wired to external 3D generation APIs with zero scheduler changes).
+- **Blind Bias-Controlled Pairwise Viewer:** Three.js WebGL side-by-side viewer (`Textured`, `Shaded`, `Wireframe`) with deterministic SHA-256 A/B side swapping and prompt + reference image display.
+- **Subjective + VLM/Hybrid Pipeline:** Supports human voting, optional VLM-as-a-Judge CLI (`vlm_judge.py` supporting native Gemini and OpenAI-compatible endpoints via `.env`), human-override resolution (`hybrid.py`), and Bradley-Terry MM ELO fitting (`aggregate.py`) across 5 axes (`prompt_alignment`, `texture_material`, `form_proportion`, `mesh_integrity`, `overall`).
+- **Deterministic Objective Scoring:** Extracts raw geometry metrics once per `(test_case, model)` via `trimesh`, `pymeshlab`, `scipy`, and `Pillow`, normalizing into 4 rubric dimensions (`integrity`, `texturing`, `symmetry`, and report-only `efficiency`) aggregated via a non-compensatory weighted geometric mean.
+- **Configurable MCDA Fusion:** Hard constraints (degenerate mesh rejection, watertightness penalty), optional Pareto dominance flagging, five selectable MCDA algorithms (`SAW`, `TOPSIS`, `PROMETHEE`, `VIKOR`, `ELECTRE`), and a 5-point weight sensitivity sweep.
+- **Interactive Setup Studio & Static Showcase:** Live 6-step Setup Studio (`frontend/index.html`) with SVG charts (podium, category-switchable leaderboard, radar, speed-vs-quality scatter, objective dimensions, pairwise win matrix) and CSV/JSON export, plus a zero-backend static demo (`docs/`) ready for GitHub Pages.
+- **Safe Session Isolation:** Live votes write to gitignored `runs/session/votes.json` while keeping the committed 105-ballot demo (`runs/example/` and `5A - Subjective Pipeline/votes.json`) untouched and restorable with one click.
 
 ---
 
-## 🚀 Getting Started
+## Architecture Overview
+
+![3D Model Evaluation Engine Architecture](./docs/architecture.svg)
+
+*Diagram source: [`docs/architecture.mmd`](./docs/architecture.mmd) · Detailed walkthrough: [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md)*
+
+The system runs as a single-process Python `ThreadingHTTPServer` (`main.py`) serving zero-build HTML/Three.js UIs alongside a JSON REST API that drives a 7-layer file-backed pipeline:
+
+1. **Registry & Input Gate (Layers 1–2):** Seeds working registry JSONs from `benchmark/catalog.json` (or accepts wizard edits via `POST /api/registry` and uploads via `POST /api/upload`), then enforces strict naming, format, duplicate, and coverage checks via `byom_validator.py`.
+2. **Pair Generation, Scheduling & Caching (Layers 3–4 + Cache):** Generates $\binom{n}{2} \times k$ matchups, resolves local GLBs through `providers.py`, and extracts raw geometry/texture/topology metrics once per `(TC, model)` into `Cache Storage Layer/cache/`.
+3. **Dual Evaluation Cores (Layers 5A & 5B):** Layer 5A builds side-randomized blind matchups for `preview.html` (and optional VLM CLI), reconciles ballots (`hybrid.py`), and fits Bradley-Terry ELOs (`aggregate.py`). Layer 5B scores cached metrics into 0–100 objective rubrics (`score.py`).
+4. **MCDA Fusion & Leaderboard (Layers 6–7):** Applies hard constraints, optional Pareto flagging, and the selected MCDA method (`fuse.py`), outputting `fused_scores.json`, `leaderboard.html`, and live `/api/results` data for Setup Studio.
+
+---
+
+## Technology Stack
+
+- **Backend & Pipeline:** Python 3.9+ (tested on Python 3.11.9), stdlib `http.server.ThreadingHTTPServer`, `urllib`, `zipfile`, `subprocess`
+- **3D Analysis:** `trimesh >= 4.0`, `pymeshlab >= 2022.2`, `numpy >= 1.24`, `scipy >= 1.10`, `Pillow >= 10.0`
+- **Optional Headless VLM Rendering:** `playwright >= 1.40` (Chromium)
+- **Frontend:** Zero-build HTML5 / CSS3 / ES Modules, `three@0.160.0` (via unpkg import map), inline SVG charts
+- **Storage:** Local filesystem JSON + GLB cache (no external database)
+- **Packaging / Deploy:** Docker (`python:3.11-slim`) or static GitHub Pages (`docs/`)
+
+---
+
+## Repository Structure
+
+```text
+3D-Eval-Engine/
+├── main.py                           # CLI driver, pipeline orchestrator & HTTP API server
+├── run_pipeline.py                   # Standalone L3->L4->L5 CLI script
+├── index.html                        # Redirect to frontend/index.html
+├── requirements.txt                  # Python dependencies
+├── Dockerfile / .dockerignore        # Containerized deployment
+├── .env.example                      # Optional VLM Judge configuration template
+├── benchmark/catalog.json            # Frozen 7x5 demo benchmark catalog
+├── benchmark_assets/                 # Reference images & generation_log.json
+├── 1 - Registry Layer/               # Working models.json, prompts.json, judge.json (gitignored)
+├── 2 - Input Layer/                  # byom_validator.py (strict pre-flight gate)
+├── 3 - Round Robin Pair Generator/   # matchup.py, pair_generator.py, generate_matchups.py
+├── 4 - Generation Prep Scheduler/    # asset_indexer.py, providers.py, scheduler.py
+├── Cache Storage Layer/              # cache.py, metrics_extractor.py, cache/ (gitignored)
+├── 5A - Subjective Pipeline/         # build_viewer_data.py, preview.html, render_views.py,
+│                                     # vlm_judge.py, hybrid.py, aggregate.py, votes.json
+├── 5B - Objective Pipeline/          # score.py (objective rubric scoring)
+├── 6 - Fusion Layer/                 # settings.py, constraints.py, mcda.py, fuse.py
+├── 7 - Leaderboard/                  # build_leaderboard.py -> leaderboard.html
+├── frontend/index.html               # Setup Studio 6-step SPA
+├── docs/                             # Engineering docs + static GitHub Pages demo
+├── runs/example/                     # Restorable 105-ballot frozen example run
+├── TEST CASES/TC001..TC005 GLB/      # 35 texture-compressed benchmark GLB meshes
+├── tests/                            # Automated unit & integration tests
+└── tools/pack_testcases.py           # Offline texture-only GLB compression utility
+```
+
+---
+
+## Getting Started
 
 ### Prerequisites
-- **Python 3.9+**
-- Install the Python dependencies:
+
+- **Python 3.9+** (3.11 recommended)
+- Install Python dependencies:
   ```bash
   pip install -r requirements.txt
   ```
-  This includes **pymeshlab**, which is **required** — `cache.py` and
-  `metrics_extractor.py` import it at load time, so Layers 5/6B will not run
-  without it.
-- *Optional:* the VLM/hybrid judge's auto-render step needs Playwright —
-  `pip install playwright && playwright install chromium`. Human voting and the
-  whole objective pipeline run fine without it.
+  > **Note:** `trimesh`, `pymeshlab`, and `Pillow` are required to run mesh metric extraction (Cache Layer / Layer 5B). Running `python main.py --viewer-only` against existing cached results/example runs works even without `trimesh`/`pymeshlab`.
+- **Optional (VLM/Hybrid CLI):**
+  ```bash
+  pip install playwright
+  playwright install chromium
+  ```
 
-### Run the whole thing (one command)
-From the project root (this repo's directory):
-```bash
-python3 main.py
+### Environment Configuration
+
+Copy `.env.example` to `.env` (gitignored) only if using the optional VLM judge (`5A - Subjective Pipeline/vlm_judge.py`):
+
+```dotenv
+VLM_BASE_URL=https://openrouter.ai/api/v1
+VLM_MODEL=google/gemini-2.0-flash-exp:free
+VLM_API_KEY=sk-your-key-here
 ```
-This runs the full pipeline — **Layer 2 input validation → Layer 3 matchups →
-Layer 4/5 scheduling + metric caching** — then opens the **Setup Studio** in your
-browser, starting on the **Welcome** page (pick BYOM + the judge).
 
-### The web UIs
-While the server is running, open:
-| Page | URL |
+Server host/port can also be configured via environment variables (`HOST`, `PORT`, default `127.0.0.1:8000`).
+
+### Run Locally
+
+```bash
+python main.py
+```
+
+This seeds the working registry if needed, validates inputs (Layer 2), generates matchups (Layer 3), extracts and caches mesh metrics (Layer 4 + Cache), computes objective scores (Layer 5B), and launches the local server.
+
+| UI | URL |
 | :--- | :--- |
-| **Entry — Setup Studio** (starts on Welcome) | `http://127.0.0.1:8000/` |
-| **Voting** (blind A/B pair viewer) | `http://127.0.0.1:8000/5A - Subjective Pipeline/preview.html` |
-| **Leaderboard** | `http://127.0.0.1:8000/7 - Leaderboard/leaderboard.html` |
+| **Setup Studio (Entry Wizard)** | `http://127.0.0.1:8000/` |
+| **Blind Pair Viewer** | `http://127.0.0.1:8000/5A - Subjective Pipeline/preview.html` |
+| **Standalone Leaderboard** | `http://127.0.0.1:8000/7 - Leaderboard/leaderboard.html` |
 
-The root URL redirects to the wizard; every step reads live data from the running
-server (registry, validation, pairs, results).
+### Common CLI Commands
 
-### Useful commands
-| Command | What it does |
+| Command | Description |
 | :--- | :--- |
-| `python3 main.py` | Validate → run pipeline → launch viewer |
-| `python3 main.py --no-viewer` | Run the pipeline only (no browser) |
-| `python3 main.py --viewer-only` | Just serve the UIs (uses existing cache) |
-| `python3 main.py --skip-validation` | Bypass the Layer 2 input-validation gate |
-| `python3 "2 - Input Layer/byom_validator.py"` | Run BYOM input validation on its own |
-| `python3 "2 - Input Layer/byom_validator.py" --json` | Same, as machine-readable JSON |
+| `python main.py` | Validate, run pipeline, and launch web server |
+| `python main.py --no-viewer` | Run pipeline only (headless) |
+| `python main.py --viewer-only` | Serve UIs & API using existing cache/state |
+| `python main.py --force` | Ignore cache and re-extract mesh metrics |
+| `python main.py --limit 5` | Run only the first 5 matchups (smoke test) |
+| `python main.py --skip-validation` | Bypass the Layer 2 input validation gate |
+| `python "2 - Input Layer/byom_validator.py"` | Run BYOM input validation standalone (`--json` supported) |
 
-If port 8000 is busy: `lsof -ti:8000 | xargs kill`.
+### Manual Score Refresh
 
-### Deploy it (Docker)
-The repo ships a `Dockerfile` that builds a headless, self-contained BYOM
-deployment (objective pipeline + blind voting + fused leaderboard):
+Clicking **↻ REFRESH** on the leaderboard (or **Apply & re-fuse** in Setup Studio) executes `POST /api/refresh`, which runs:
+
+```bash
+python "5A - Subjective Pipeline/hybrid.py" --votes "runs/session/votes.json" --out "5A - Subjective Pipeline/final_votes.json"
+python "5A - Subjective Pipeline/aggregate.py"
+python "5B - Objective Pipeline/score.py"
+python "6 - Fusion Layer/fuse.py"
+python "7 - Leaderboard/build_leaderboard.py"
+```
+
+---
+
+## Testing
+
+Run the automated test suite with `pytest` or standalone Python:
+
+```bash
+python -m pytest tests/ -v
+# or without pytest:
+python tests/test_pipeline.py
+```
+
+---
+
+## Deployment
+
+### Docker (Full Interactive App)
+
 ```bash
 docker build -t 3d-eval .
-docker run -p 8000:8000 3d-eval        # open http://localhost:8000
-```
-The mesh cache is baked at build time, so the container starts instantly and the
-blind viewer has its GLBs. On a host (Render / Railway / Fly / a VM) it reads
-`HOST` and `PORT` from the environment and binds `0.0.0.0` automatically; run
-`python3 main.py --viewer-only --host 0.0.0.0 --no-open` if you deploy without
-Docker. Note the image is large (it contains `TEST CASES/` + the extracted
-cache); to slim it, drop the `RUN python3 main.py --no-viewer` line and mount
-`TEST CASES/` at runtime instead.
-
-### Deploy the demo for free (GitHub Pages)
-The [`docs/`](./docs) export needs **no server** — it's the reliable, zero-cost
-way to put a clickable demo on a résumé:
-1. Push the repo (the compressed demo meshes in `docs/models/` are force-tracked
-   past the global `*.glb` ignore — see `.gitignore`).
-2. **Settings → Pages → Source: `main` branch, `/docs` folder.**
-3. Share `https://<user>.github.io/<repo>/`.
-
-The live pipeline (uploads, generation, big-mesh objective analysis) needs a real
-host with RAM + a disk — see the Docker section above. The static demo is
-view/interact only; it doesn't run the pipeline.
-
-### Runs & the example benchmark
-Each benchmark is a **run** — its own votes + scores + cache for one model set.
-The bundled demo (105 hand-cast ballots) is frozen once as the permanent,
-restorable **`runs/example/`**. When someone registers a *different* model set
-(the fingerprint of names+sources changes), the app **forks**: it archives the
-current run to `runs/archive_<ts>/`, then resets votes + scores + mesh cache so a
-brand-new, empty `votes.json` forms for them — their voting never touches the
-example, and re-saving the *same* set (editing metadata) preserves everything.
-The top-bar **↺ Load example** button (or `POST /api/load-example`) restores the
-demo run at any time.
-
-### Update the leaderboard after voting
-Votes are saved to `5A - Subjective Pipeline/votes.json`. To recompute the
-leaderboard from existing votes, click **↻ REFRESH** on the leaderboard page, or:
-```bash
-python3 "5A - Subjective Pipeline/hybrid.py" && \
-python3 "5A - Subjective Pipeline/aggregate.py" && \
-python3 "5B - Objective Pipeline/score.py" && \
-python3 "6 - Fusion Layer/fuse.py" && \
-python3 "7 - Leaderboard/build_leaderboard.py"
+docker run -p 8000:8000 3d-eval
 ```
 
-> The benchmark test cases, prompts, and models are defined in the **Registry**
-> (`1 - Registry Layer/models.json` and `prompts.json`). Model assets live
-> in `TEST CASES/TC00x GLB/` named `TC00x_ModelName.glb`; the Layer 2 validator
-> enforces that naming + full coverage before any run.
+The `Dockerfile` installs required OpenGL/GLib system libraries for `pymeshlab`, pre-bakes the mesh cache during build (`RUN python3 main.py --no-viewer`), and starts `python3 main.py --viewer-only --no-open` on `0.0.0.0:8000`.
+
+### GitHub Pages (Zero-Backend Static Demo)
+
+The [`docs/`](./docs) folder contains a self-contained static export (`docs/index.html` for the 5-case leaderboard + charts, and `docs/viewer.html` for the 21-matchup *Mecha Dragon* blind 3D voter). Enable **Settings → Pages → Source: `main` branch, `/docs` folder** to publish it with no backend required.
 
 ---
 
-## 🔍 Detailed Pipeline Description
+## Documentation
 
-### 1. Input Layer
-*   **$N$ Models ($M_1$ to $M_N$):** Generative models evaluated under the exact same prompt and task constraints.
-*   **Prompt Manager:** Standardizes the user prompts, ensures consistent distribution to all models, and generates a unique **Prompt Hash** used for downstream caching.
-
-### 2. Round Robin Pair Generator
-*   Generates all unique pairwise comparisons ($nC_2$).
-*   For any number of models $n$, this results in $\frac{n(n-1)}{2}$ unique pairs (e.g., $(M_1, M_2)$, $(M_1, M_3)$, ..., $(M_{n-1}, M_n)$).
-
-### 3. Generation Scheduler (Lazy Generation + Caching)
-To avoid unnecessary computation and API costs, generations are scheduled on-demand:
-*   **Logic:** For each pair, the scheduler checks if model outputs already exist in the cache. If not, it triggers generation.
-*   **Efficiency Benefit (Lazy Generation):**
-    *   Since outputs are cached after generation, each of the $n$ models is generated exactly once.
-    *   **Result:** Only **$n$ total generations** are executed across the entire run instead of the redundant $nC_2$ generations.
-
-### 4. Output Cache / Storage
-Stores model assets and raw generation metadata:
-*   **3D Files:** `GLB` / `OBJ` files.
-*   **Previews:** High-quality preview images/renders.
-*   **Metadata:** Mesh statistics (vertices, faces), Generation Time, Credits/Cost Used, Prompt Hash, Model Version, and custom system metadata.
+| Document | Contents |
+| :--- | :--- |
+| [`docs/ARCHITECTURE.md`](./docs/ARCHITECTURE.md) | Verified system architecture, execution flows, module boundaries, run lifecycle |
+| [`docs/API.md`](./docs/API.md) | Complete HTTP REST API reference, payloads, status codes, and error format |
+| [`docs/PROJECT_AUDIT.md`](./docs/PROJECT_AUDIT.md) | Initial codebase audit with severity-classified findings and evidence |
+| [`docs/DESIGN_DECISIONS.md`](./docs/DESIGN_DECISIONS.md) | Key architectural decisions and trade-offs (ADRs) |
+| [`docs/DEVELOPMENT_LOG.md`](./docs/DEVELOPMENT_LOG.md) | Refactoring, security hardening, and fix changelog |
+| [`docs/ROADMAP.md`](./docs/ROADMAP.md) | Remaining work, priorities, and future improvements |
+| [`docs/FINAL_ENGINEERING_REPORT.md`](./docs/FINAL_ENGINEERING_REPORT.md) | Post-refactoring engineering review and verification results |
 
 ---
 
-### 5A. Subjective Pipeline (Human/LLM-in-the-Loop)
-Evaluates qualitative characteristics through pairwise comparison:
-*   **Pair Viewer:** Built on `Three.js` or `Babylon.js` for side-by-side 3D inspection (supporting rotate, zoom, and wireframe views).
-*   **Judges:** Votes cast by Human Judges or LLM-as-a-Judge agents.
-*   **Voting Parameters:**
-    *   👁️ *Visual Appeal*
-    *   ✨ *Surface Quality*
-    *   📏 *Proportions*
-    *   🔍 *Detail Level*
-    *   🎨 *Style Accuracy*
-*   **Bradley-Terry MLE:** Compiles pairwise comparison matrices per parameter and fits a Bradley-Terry Maximum Likelihood Estimation model to compute continuous **ELO Scores** for each parameter per model.
+## Known Limitations
 
----
-
-### 5B. Objective Pipeline (Automated)
-Extracts quantitative, deterministic features directly from the 3D meshes:
-*   **Automated Analysis Engine:**
-    *   *Mesh Integrity:* Detects non-manifold geometry, self-intersections, and broken faces.
-    *   *Watertightness:* Identifies holes and boundary edges.
-    *   *UV Quality:* Evaluates UV overlap and texture stretching.
-    *   *Symmetry Score:* Quantifies mesh reflectional symmetry.
-    *   *Polygon Count:* Measures model optimization and efficiency.
-*   **Feature Vectors & Normalization:** Converts raw technical metrics into a normalized Rubric Score Matrix scaled from `0` to `100`.
-
----
-
-### 6. Fusion Layer (MCDA)
-Consolidates subjective rankings and objective metrics using Multi-Criteria Decision Analysis (MCDA):
-1.  **Step 1: Hard Constraints:** Rejects broken meshes and applies heavy penalties for non-watertight geometry or invalid topologies.
-2.  **Step 2: Pareto Filter (Optional):** Screens out dominated models (models that are worse than another model across all metrics) to isolate the Pareto frontier.
-3.  **Step 3: MCDA Aggregation:** Combines metrics using configurable MCDA algorithms:
-    *   **TOPSIS** (Technique for Order of Preference by Similarity to Ideal Solution)
-    *   **PROMETHEE** (Preference Ranking Organization Method for Enrichment Evaluations)
-    *   **VIKOR** (Multicriteria Optimization and Compromise Solution)
-    *   **ELECTRE** (Elimination and Choice Expressing Reality, with veto capabilities)
-4.  **Step 4: Final Composite Score:** Outputs a single, unified score per model representing its overall quality.
-
----
-
-## 🏆 Leaderboard Output & Reporting
-
-The leaderboard outputs a unified view of all evaluated models, sorted by their final composite score:
-
-| Rank | Model | Subjective ELO (Avg) | Objective Score (MCDA) | Final Score | Mesh Integrity | UV Quality | Poly Count | Watertight |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1** | Model-07 | 1840 | 94 | **92.6** | 98 | 92 | 78k | Yes |
-| **2** | Model-02 | 1790 | 88 | **89.1** | 91 | 88 | 82k | Yes |
-| **3** | Model-11 | 1750 | 82 | **83.4** | 87 | 79 | 70k | Yes |
-| ... | ... | ... | ... | ... | ... | ... | ... | ... |
-| **13** | Model-04 | 1420 | 51 | **55.2** | 60 | 55 | 40k | No (Penalty) |
-
-### Reporting Features
-*   📊 **Visualizations:** Radar charts for per-parameter strengths, cost vs. quality scatter plots, and score breakdown bar charts.
-*   📤 **Data Export:** Direct exports to Google Sheets, CSV, or formatted PDF reports.
+- **BYOA Generation:** `4 - Generation Prep Scheduler/providers.py::BYOAGenerator` is an intentionally unimplemented extension stub; live API-driven 3D generation requires implementing `BYOAGenerator.resolve()`.
+- **VLM Judge UI Wiring:** `vlm_judge.py` and `render_views.py` currently run via CLI using `.env` credentials; `1 - Registry Layer/judge.json` is not yet wired to trigger VLM judging from the web UI.
+- **Single-Judge Default Identity:** `preview.html` submits votes under `voter: "human"` without authentication or multi-user session identity.
+- **Local Single-Operator Security Model:** The local HTTP server has no built-in authentication; deploy behind an authenticating reverse proxy if exposed beyond localhost.

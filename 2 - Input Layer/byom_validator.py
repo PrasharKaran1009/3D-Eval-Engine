@@ -58,12 +58,12 @@ NAMING_RE = re.compile(r"^TC\d{3}_.+\.[A-Za-z0-9]+$")
 
 
 def load_registry(path: str = MODELS_PATH) -> list[dict]:
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return json.load(f)["models"]
 
 
 def load_benchmark_ids(path: str = PROMPTS_PATH) -> list[str]:
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return [p["id"] for p in json.load(f)["prompts"]]
 
 

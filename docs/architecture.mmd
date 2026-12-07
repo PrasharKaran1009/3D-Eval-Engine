@@ -1,0 +1,115 @@
+flowchart TB
+    %% 3D Model Evaluation Engine — Verified System Architecture
+
+    subgraph Actors["Actors & External Services"]
+        USER["Human Evaluator / Operator<br/>(Browser / CLI)"]
+        CDN["unpkg CDN<br/>Three.js 0.160.0 ESM"]
+        VLM_API["External VLM API (Optional)<br/>Gemini Native / OpenAI-Compatible"]
+    end
+
+    subgraph Browser["Browser UI Layer (Zero-Build Vanilla HTML/JS)"]
+        STUDIO["Setup Studio SPA<br/>frontend/index.html<br/>(6-step Wizard + SVG Charts)"]
+        VIEWER["Blind Pair Viewer<br/>5A - Subjective Pipeline/preview.html<br/>(Three.js WebGL · Textured/Shaded/Wireframe)"]
+        LB_PAGE["Standalone Leaderboard<br/>7 - Leaderboard/leaderboard.html"]
+        STATIC["Static GitHub Pages Demo<br/>docs/index.html &amp; docs/viewer.html<br/>(Zero Backend · Precomputed JSON + TC001 GLBs)"]
+    end
+
+    subgraph Server["Orchestrator &amp; Local HTTP Server (main.py)"]
+        HTTP["ViewerHandler (ThreadingHTTPServer)<br/>GET /api/{catalog,registry,validate,pairs,results,settings}<br/>POST /api/{registry,upload,schedule,vote,refresh,settings,load-example,reset-benchmark}"]
+        RUNS["Run Lifecycle &amp; Session Manager<br/>runs/current.json · runs/session/votes.json<br/>runs/example/ · runs/archive_&lt;ts&gt;/"]
+    end
+
+    subgraph Prep["Ingest &amp; Preparation Pipeline (Layers 1–4 + Cache)"]
+        L1["Layer 1 · Registry<br/>1 - Registry Layer/{models,prompts,judge}.json<br/>(seeded from benchmark/catalog.json)"]
+        L2["Layer 2 · Input Gate<br/>2 - Input Layer/byom_validator.py<br/>(Naming · Format · Duplicates · Coverage)"]
+        L3["Layer 3 · Pair Generator<br/>3 - Round Robin Pair Generator/<br/>pair_generator.py · generate_matchups.py<br/>(nC2 Pairs x Prompts -> Matchup)"]
+        L4["Layer 4 · Prep Scheduler<br/>4 - Generation Prep Scheduler/<br/>asset_indexer.py · scheduler.py<br/>providers.py (BYOM live / BYOA stub)"]
+        CACHE["Cache Storage Layer<br/>cache.py · metrics_extractor.py<br/>(trimesh · pymeshlab · scipy · Pillow)<br/>O(n x k) per-(TC, model) extraction"]
+    end
+
+    subgraph Eval["Dual Evaluation Cores (Layers 5A &amp; 5B)"]
+        subgraph L5A["Layer 5A · Subjective Pipeline"]
+            VDATA["build_viewer_data.py<br/>(SHA-256 A/B Side Randomization)"]
+            VLM_CLI["Optional VLM CLI<br/>render_views.py (Playwright) -> vlm_judge.py"]
+            HYBRID["hybrid.py<br/>(Human Override -> final_votes.json)"]
+            AGG["aggregate.py<br/>(Bradley-Terry MM -> elos.json)"]
+        end
+        subgraph L5B["Layer 5B · Objective Pipeline"]
+            SCORE["score.py<br/>(Rank Norm [1..100] + Geometric Mean<br/>-> objective_scores.json)"]
+        end
+    end
+
+    subgraph Fusion["Synthesis &amp; Output (Layers 6–7)"]
+        L6["Layer 6 · MCDA Fusion<br/>settings.py · constraints.py · mcda.py · fuse.py<br/>(Hard Constraints · Pareto · SAW/TOPSIS/PROMETHEE/VIKOR/ELECTRE<br/>-> fused_scores.json)"]
+        L7["Layer 7 · Leaderboard Builder<br/>build_leaderboard.py -> leaderboard.html"]
+    end
+
+    subgraph Disk["Local Filesystem Storage"]
+        ASSETS["TEST CASES/&lt;TC&gt; GLB/<br/>(35 Committed Compressed GLBs)<br/>+ benchmark_assets/"]
+        CACHE_DIR["Cache Storage Layer/cache/&lt;TC&gt;/&lt;M&gt;/<br/>model.glb · metrics.json · metadata.json"]
+    end
+
+    %% Actor connections
+    USER --> STUDIO
+    USER --> VIEWER
+    USER --> LB_PAGE
+    USER -.-> STATIC
+    STUDIO -.->|"iframe / links"| VIEWER
+    STUDIO -.->|"Three.js ESM"| CDN
+    VIEWER -.->|"Three.js ESM"| CDN
+
+    %% Browser <-> Server
+    STUDIO <-->|"JSON REST API"| HTTP
+    VIEWER -->|"POST /api/vote"| HTTP
+    LB_PAGE -->|"POST /api/refresh"| HTTP
+
+    %% Server -> Pipeline & Storage
+    HTTP --> RUNS
+    HTTP --> L1
+    HTTP -->|"POST /api/upload"| ASSETS
+    HTTP -->|"POST /api/schedule"| L2
+    HTTP -->|"POST /api/refresh"| HYBRID
+
+    %% Pipeline flow
+    L1 --> L2
+    ASSETS --> L2
+    L2 --> L3
+    L1 --> L3
+    L3 --> L4
+    ASSETS --> L4
+    L4 --> CACHE
+    CACHE --> CACHE_DIR
+
+    %% Dual branches
+    CACHE -->|"enriched_matchups.json"| VDATA
+    VDATA -->|"viewer_data.json"| VIEWER
+    CACHE_DIR -->|"GET /Cache Storage Layer/cache/..."| VIEWER
+    VIEWER -.->|"Optional headless capture"| VLM_CLI
+    VLM_CLI <-->|"HTTPS JSON"| VLM_API
+    VLM_CLI --> RUNS
+    RUNS -->|"session votes.json"| HYBRID
+    HYBRID --> AGG
+
+    CACHE_DIR --> SCORE
+
+    %% Fusion & Output
+    AGG -->|"elos.json"| L6
+    SCORE -->|"objective_scores.json"| L6
+    CACHE_DIR -->|"raw constraint metrics"| L6
+    L6 -->|"fused_scores.json"| L7
+    L6 -->|"GET /api/results"| HTTP
+    L7 --> LB_PAGE
+
+    classDef ui fill:#172235,stroke:#5b8bf0,color:#e8ebf2
+    classDef srv fill:#1e2618,stroke:#4ade80,color:#e8ebf2
+    classDef pipe fill:#261e14,stroke:#f0a94a,color:#e8ebf2
+    classDef eval fill:#221b33,stroke:#a78bfa,color:#e8ebf2
+    classDef store fill:#14261d,stroke:#5fd07a,color:#e8ebf2
+    classDef ext fill:#1b1f2a,stroke:#7e879b,color:#e8ebf2
+
+    class STUDIO,VIEWER,LB_PAGE,STATIC ui
+    class HTTP,RUNS srv
+    class L1,L2,L3,L4,CACHE pipe
+    class VDATA,VLM_CLI,HYBRID,AGG,SCORE,L6,L7 eval
+    class ASSETS,CACHE_DIR store
+    class USER,CDN,VLM_API ext

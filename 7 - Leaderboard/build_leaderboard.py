@@ -17,6 +17,7 @@ Usage:  python3 build_leaderboard.py
 
 from __future__ import annotations
 
+import html
 import json
 import os
 import statistics
@@ -30,7 +31,7 @@ REGISTRY = os.path.join(ROOT, "1 - Registry Layer", "models.json")
 OUT = os.path.join(HERE, "leaderboard.html")
 
 
-def load_meta(path: str = REGISTRY) -> dict:
+def load_meta(path: str | None = None) -> dict:
     """
     Display metadata straight from the Registry (Layer 1) — the architecture's
     single source of truth for the roster.
@@ -40,7 +41,8 @@ def load_meta(path: str = REGISTRY) -> dict:
     wizard already persists vendor/credits into each model's `metadata` block
     (see main.save_registry), so read them from there.
     """
-    with open(path) as f:
+    target = REGISTRY if path is None else path
+    with open(target, encoding="utf-8") as f:
         models = json.load(f)["models"]
     meta = {}
     for m in models:
@@ -59,9 +61,11 @@ def stars(score: float) -> str:
     return "★" * n + "☆" * (5 - n)
 
 
-def dim_means() -> dict:
+def dim_means(obj: dict | None = None) -> dict:
     """cross-test-case mean of each 6B dimension per model."""
-    obj = json.load(open(OBJ))
+    if obj is None:
+        with open(OBJ, encoding="utf-8") as f:
+            obj = json.load(f)
     acc = defaultdict(lambda: defaultdict(list))
     for _tc, models in obj["by_test_case"].items():
         for mid, row in models.items():
@@ -71,10 +75,13 @@ def dim_means() -> dict:
 
 
 def build() -> str:
-    fused = json.load(open(FUSED))
+    with open(FUSED, encoding="utf-8") as f:
+        fused = json.load(f)
+    with open(OBJ, encoding="utf-8") as f:
+        obj = json.load(f)
     board = fused["leaderboard"]                      # already ranked
-    dims = dim_means()
-    n_tc = len(json.load(open(OBJ))["by_test_case"])
+    dims = dim_means(obj)
+    n_tc = len(obj["by_test_case"])
     meta = load_meta()
 
     def row_meta(mid):
@@ -92,12 +99,14 @@ def build() -> str:
     for pos, r in enumerate(podium_order):
         m, _, _ = row_meta(r["model"])
         is_first = (r["rank"] == 1)
+        safe_name = html.escape(str(m["name"]))
+        safe_vendor = html.escape(str(m["vendor"]).upper())
         podium_cells += f"""
         <div class="pod {'first' if is_first else ''}">
           {'<div class="star">★</div>' if is_first else ''}
           <div class="medal">{r['rank']}</div>
-          <div class="pname">{m['name']}</div>
-          <div class="pvendor">{m['vendor'].upper()}</div>
+          <div class="pname">{safe_name}</div>
+          <div class="pvendor">{safe_vendor}</div>
           <div class="pscore">{r['fused_score']:.0f}</div>
           <div class="bar" style="height:{heights.get(pos,55)}px"></div>
         </div>"""
@@ -106,14 +115,17 @@ def build() -> str:
     rows = ""
     for r in board:
         m, mq, tx = row_meta(r["model"])
+        safe_name = html.escape(str(m["name"]))
+        safe_vendor = html.escape(str(m["vendor"]).upper())
+        safe_credits = html.escape(str(m["credits"])) if m["credits"] else "—"
         rows += f"""
       <tr class="{'lead' if r['rank']==1 else ''}">
         <td class="rk">{r['rank']:02d}</td>
-        <td class="mdl"><div class="mname">{m['name']}</div><div class="mven">{m['vendor'].upper()}</div></td>
+        <td class="mdl"><div class="mname">{safe_name}</div><div class="mven">{safe_vendor}</div></td>
         <td class="sc">{r['fused_score']:.0f}</td>
         <td class="st">{mq}</td>
         <td class="st">{tx}</td>
-        <td class="cr{'' if m['credits'] else ' none'}">{m['credits'] or '—'}</td>
+        <td class="cr{'' if m['credits'] else ' none'}">{safe_credits}</td>
       </tr>"""
 
     # ---- bar chart: ALL models (padded scale so score gaps are visible) ----
@@ -124,9 +136,10 @@ def build() -> str:
     for r in board:
         m, _, _ = row_meta(r["model"])
         pct = 20 + 80 * (r["fused_score"] - smin) / span
+        safe_name = html.escape(str(m["name"]))
         bars += f"""
         <div class="brow">
-          <div class="blabel">{r['rank']}. {m['name']}</div>
+          <div class="blabel">{r['rank']}. {safe_name}</div>
           <div class="btrack"><div class="bfill {'top' if r['rank']==1 else ''}"
                style="width:{pct:.1f}%"></div></div>
           <div class="bval">{r['fused_score']:.0f}</div>
@@ -250,7 +263,7 @@ _SCRIPT = """<script>
     } catch (e) {
       rb.disabled = false; rb.textContent = label;
       alert('Refresh needs the server. Open this page via\\n'
-        + 'http://127.0.0.1:8000/Layer 6A... (not as a file://), then retry.\\n\\n' + e.message);
+        + 'http://127.0.0.1:8000/7 - Leaderboard/leaderboard.html (not as a file://), then retry.\\n\\n' + e.message);
     }
   };
 </script>"""
@@ -259,9 +272,9 @@ _SCRIPT = """<script>
 def main() -> None:
     if not (os.path.exists(FUSED) and os.path.exists(OBJ)):
         raise SystemExit("Run Layer 7 fuse.py and Layer 6B score.py first.")
-    html = build()
-    with open(OUT, "w") as f:
-        f.write(html)
+    html_out = build()
+    with open(OUT, "w", encoding="utf-8") as f:
+        f.write(html_out)
     print(f"[out] leaderboard -> {OUT}")
 
 

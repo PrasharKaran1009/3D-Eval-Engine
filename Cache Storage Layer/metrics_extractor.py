@@ -105,7 +105,8 @@ def _texture_metrics(mesh: trimesh.Trimesh) -> dict:
 
 def _pymeshlab_metrics(mesh: trimesh.Trimesh) -> dict:
     """Topology integrity via a geometry-only PLY bridge."""
-    tmp = os.path.join(tempfile.gettempdir(), f"_l5_{os.getpid()}.ply")
+    fd, tmp = tempfile.mkstemp(prefix="_l5_", suffix=".ply")
+    os.close(fd)
     try:
         mesh.export(tmp)
         ms = pymeshlab.MeshSet()

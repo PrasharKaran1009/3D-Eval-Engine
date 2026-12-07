@@ -40,8 +40,6 @@
   .nav button { padding:7px 11px; font-size:15px; line-height:1; }
   #mid { font-size:12px; color:var(--muted); min-width:130px; text-align:center; }
   #mid b { color:var(--txt); font-weight:600; }
-  #sync.active { background:var(--accent); color:#06210f; border-color:var(--accent);
-    font-weight:600; }
 
   /* ---------- stage ---------- */
   /* ---------- prompt context (bias fix: judge sees what was asked for) ---- */
@@ -366,9 +364,14 @@ function showPrompt(m){
   desc.textContent = m.description || '';
   desc.classList.remove('open');
   desc.onclick = () => desc.classList.toggle('open');   // click to expand full text
-  refs.innerHTML = (m.reference_images || [])
-    .map(src => `<img src="/${src.replace(/^\//,'')}" alt="reference" loading="lazy">`)
-    .join('');
+  refs.textContent = '';
+  (m.reference_images || []).forEach(src => {
+    const img = document.createElement('img');
+    img.src = '/' + String(src || '').replace(/^\/+/, '');
+    img.alt = 'reference';
+    img.loading = 'lazy';
+    refs.appendChild(img);
+  });
 }
 
 function selectTC(tc, start = 0) {

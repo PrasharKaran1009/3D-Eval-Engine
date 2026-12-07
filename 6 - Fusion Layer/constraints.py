@@ -35,7 +35,7 @@ def _load_metrics() -> dict:
     out = defaultdict(list)
     for mpath in glob.glob(os.path.join(CACHE, "*", "*", "metrics.json")):
         mid = os.path.basename(os.path.dirname(mpath))
-        with open(mpath) as f:
+        with open(mpath, encoding="utf-8") as f:
             out[mid].append(json.load(f))
     return out
 

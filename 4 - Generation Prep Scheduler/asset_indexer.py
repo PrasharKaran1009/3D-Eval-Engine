@@ -46,7 +46,7 @@ DEFAULT_ROOT = os.path.join(os.path.dirname(__file__), "..", "TEST CASES")
 
 def load_roster(path: str = LAYER3_MODELS) -> list[dict]:
     """Load the model registry entries [{'id','name','match',...}, ...]."""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return json.load(f)["models"]
 
 
@@ -174,7 +174,7 @@ def _main() -> None:
         "models": roster,
         "assets": index,
     }
-    with open(args.out, "w") as f:
+    with open(args.out, "w", encoding="utf-8") as f:
         json.dump(manifest, f, indent=2)
     print(f"\nClean scan. Manifest written to: {args.out}")
 

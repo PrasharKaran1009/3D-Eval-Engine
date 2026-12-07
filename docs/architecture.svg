@@ -1,0 +1,258 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1240 880" width="1240" height="880" role="img" aria-label="3D Model Evaluation Engine System Architecture">
+  <defs>
+    <style>
+      .bg { fill: #0d1117; }
+      .title { font: 700 20px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #f0f6fc; }
+      .subtitle { font: 400 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #8b949e; }
+      .group { fill: #161b22; stroke: #30363d; stroke-width: 1.5; rx: 12; }
+      .group-lbl { font: 700 11px ui-monospace, "SF Mono", Menlo, monospace; fill: #8b949e; letter-spacing: 1px; }
+      .node-ui { fill: #132238; stroke: #58a6ff; stroke-width: 1.5; rx: 8; }
+      .node-srv { fill: #13281d; stroke: #3fb950; stroke-width: 1.5; rx: 8; }
+      .node-pipe { fill: #281f13; stroke: #d29922; stroke-width: 1.5; rx: 8; }
+      .node-eval { fill: #211936; stroke: #a371f7; stroke-width: 1.5; rx: 8; }
+      .node-store { fill: #122624; stroke: #2dd4bf; stroke-width: 1.5; rx: 8; }
+      .node-ext { fill: #1c2128; stroke: #6e7681; stroke-width: 1.5; stroke-dasharray: 5 3; rx: 8; }
+      .nh { font: 600 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #f0f6fc; }
+      .ns { font: 400 10.5px ui-monospace, "SF Mono", Menlo, monospace; fill: #9ca3af; }
+      .nd { font: 400 10.5px -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; fill: #c9d1d9; }
+      .edge { fill: none; stroke: #8b949e; stroke-width: 1.6; marker-end: url(#arr); }
+      .edge-dash { fill: none; stroke: #6e7681; stroke-width: 1.4; stroke-dasharray: 5 4; marker-end: url(#arr-muted); }
+      .edge-accent { fill: none; stroke: #3fb950; stroke-width: 1.8; marker-end: url(#arr-green); }
+      .elbl { font: 600 9.5px ui-monospace, "SF Mono", Menlo, monospace; fill: #c9d1d9; }
+      .elbl-bg { fill: #0d1117; opacity: 0.9; rx: 3; }
+    </style>
+    <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#8b949e"/>
+    </marker>
+    <marker id="arr-muted" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#6e7681"/>
+    </marker>
+    <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="#3fb950"/>
+    </marker>
+  </defs>
+
+  <rect class="bg" width="1240" height="880"/>
+
+  <!-- Header -->
+  <text x="28" y="36" class="title">3D Model Evaluation Engine — Verified System Architecture</text>
+  <text x="28" y="56" class="subtitle">Local-first 7-layer evaluation pipeline · ThreadingHTTPServer JSON API · Zero-build Three.js UI · File-backed state &amp; O(n·k) mesh cache</text>
+
+  <!-- Legend -->
+  <g transform="translate(800, 22)">
+    <rect x="0" y="0" width="12" height="12" rx="3" fill="#132238" stroke="#58a6ff"/>
+    <text x="18" y="10" class="ns">Browser UI</text>
+    <rect x="96" y="0" width="12" height="12" rx="3" fill="#13281d" stroke="#3fb950"/>
+    <text x="114" y="10" class="ns">Server/API</text>
+    <rect x="194" y="0" width="12" height="12" rx="3" fill="#281f13" stroke="#d29922"/>
+    <text x="212" y="10" class="ns">Ingest/Cache</text>
+    <rect x="304" y="0" width="12" height="12" rx="3" fill="#211936" stroke="#a371f7"/>
+    <text x="322" y="10" class="ns">Eval/Fusion</text>
+    <rect x="0" y="20" width="12" height="12" rx="3" fill="#122624" stroke="#2dd4bf"/>
+    <text x="18" y="30" class="ns">Filesystem Storage</text>
+    <rect x="150" y="20" width="12" height="12" rx="3" fill="#1c2128" stroke="#6e7681" stroke-dasharray="3 2"/>
+    <text x="168" y="30" class="ns">Optional / External</text>
+  </g>
+
+  <!-- GROUP 1: BROWSER UI LAYER -->
+  <rect x="24" y="74" width="1192" height="124" class="group"/>
+  <text x="40" y="94" class="group-lbl">CLIENT / BROWSER LAYER (ZERO-BUILD HTML · ES MODULES · THREE.JS 0.160.0 VIA UNPKG CDN)</text>
+
+  <rect x="40" y="106" width="275" height="76" class="node-ui"/>
+  <text x="54" y="128" class="nh">Setup Studio Wizard SPA</text>
+  <text x="54" y="145" class="ns">frontend/index.html</text>
+  <text x="54" y="163" class="nd">6-step flow · ZIP upload · Live SVG charts</text>
+  <text x="54" y="175" class="nd">CSV/JSON export · Fusion settings</text>
+
+  <rect x="340" y="106" width="285" height="76" class="node-ui"/>
+  <text x="354" y="128" class="nh">Blind Pair Viewer (WebGL)</text>
+  <text x="354" y="145" class="ns">5A - Subjective Pipeline/preview.html</text>
+  <text x="354" y="163" class="nd">Side-by-side GLB · Textured/Shaded/Wire</text>
+  <text x="354" y="175" class="nd">5-axis ballot · Prompt + reference images</text>
+
+  <rect x="650" y="106" width="245" height="76" class="node-ui"/>
+  <text x="664" y="128" class="nh">Standalone Leaderboard</text>
+  <text x="664" y="145" class="ns">7 - Leaderboard/leaderboard.html</text>
+  <text x="664" y="163" class="nd">Self-contained podium + table</text>
+  <text x="664" y="175" class="nd">Triggers POST /api/refresh</text>
+
+  <rect x="920" y="106" width="280" height="76" class="node-ext"/>
+  <text x="934" y="128" class="nh">Static GitHub Pages Demo</text>
+  <text x="934" y="145" class="ns">docs/index.html · docs/viewer.html</text>
+  <text x="934" y="163" class="nd">Zero-backend precomputed showcase</text>
+  <text x="934" y="175" class="nd">docs/data/*.json + docs/models/TC001/</text>
+
+  <!-- GROUP 2: SERVER & ORCHESTRATOR -->
+  <rect x="24" y="218" width="1192" height="106" class="group"/>
+  <text x="40" y="238" class="group-lbl">ORCHESTRATOR &amp; LOCAL HTTP SERVER (main.py · ThreadingHTTPServer)</text>
+
+  <rect x="40" y="250" width="760" height="60" class="node-srv"/>
+  <text x="54" y="271" class="nh">ViewerHandler — Static Asset Server + JSON REST API</text>
+  <text x="54" y="288" class="ns">GET  /api/catalog · /api/registry · /api/validate · /api/pairs · /api/results · /api/settings</text>
+  <text x="54" y="302" class="ns">POST /api/registry · /api/upload · /api/schedule · /api/vote · /api/refresh · /api/settings · /api/load-example · /api/reset-benchmark</text>
+
+  <rect x="824" y="250" width="376" height="60" class="node-srv"/>
+  <text x="838" y="271" class="nh">Run Lifecycle &amp; Session Manager</text>
+  <text x="838" y="288" class="ns">runs/current.json · runs/session/votes.json</text>
+  <text x="838" y="302" class="nd">Forking · Archiving (runs/archive_*) · Demo restore</text>
+
+  <!-- GROUP 3: PREP PIPELINE (LAYERS 1-4 + CACHE) -->
+  <rect x="24" y="344" width="1192" height="148" class="group"/>
+  <text x="40" y="364" class="group-lbl">INGEST, VALIDATION, PAIRING, SCHEDULING &amp; CACHING (LAYERS 1–4 + CACHE STORAGE LAYER)</text>
+
+  <rect x="40" y="378" width="205" height="98" class="node-pipe"/>
+  <text x="52" y="399" class="nh">Layer 1 · Registry</text>
+  <text x="52" y="415" class="ns">1 - Registry Layer/</text>
+  <text x="52" y="432" class="nd">models.json · prompts.json</text>
+  <text x="52" y="446" class="nd">judge.json (gitignored)</text>
+  <text x="52" y="463" class="ns">Seed: benchmark/catalog.json</text>
+
+  <rect x="272" y="378" width="205" height="98" class="node-pipe"/>
+  <text x="284" y="399" class="nh">Layer 2 · Input Gate</text>
+  <text x="284" y="415" class="ns">2 - Input Layer/</text>
+  <text x="284" y="432" class="nd">byom_validator.py</text>
+  <text x="284" y="446" class="nd">Naming · Format · Dups</text>
+  <text x="284" y="463" class="nd">Full (TC × Model) coverage</text>
+
+  <rect x="504" y="378" width="205" height="98" class="node-pipe"/>
+  <text x="516" y="399" class="nh">Layer 3 · Pair Gen</text>
+  <text x="516" y="415" class="ns">3 - Round Robin Pair Gen/</text>
+  <text x="516" y="432" class="nd">pair_generator.py (nC2)</text>
+  <text x="516" y="446" class="nd">generate_matchups.py</text>
+  <text x="516" y="463" class="nd">Matchup dataclass stream</text>
+
+  <rect x="736" y="378" width="215" height="98" class="node-pipe"/>
+  <text x="748" y="399" class="nh">Layer 4 · Scheduler</text>
+  <text x="748" y="415" class="ns">4 - Generation Prep Sched/</text>
+  <text x="748" y="432" class="nd">asset_indexer.py · scheduler.py</text>
+  <text x="748" y="446" class="nd">providers.py: BYOM (live)</text>
+  <text x="748" y="463" class="ns">BYOA (documented stub)</text>
+
+  <rect x="978" y="378" width="222" height="98" class="node-pipe"/>
+  <text x="990" y="399" class="nh">Cache Storage Layer</text>
+  <text x="990" y="415" class="ns">Cache Storage Layer/</text>
+  <text x="990" y="432" class="nd">cache.py · metrics_extractor.py</text>
+  <text x="990" y="446" class="nd">trimesh · pymeshlab · scipy · PIL</text>
+  <text x="990" y="463" class="ns">O(n·k) lazy extraction cache</text>
+
+  <!-- GROUP 4: DUAL EVALUATION CORES -->
+  <rect x="24" y="512" width="760" height="174" class="group"/>
+  <text x="40" y="532" class="group-lbl">LAYER 5A · SUBJECTIVE PIPELINE (5A - Subjective Pipeline/)</text>
+
+  <rect x="40" y="546" width="220" height="60" class="node-eval"/>
+  <text x="52" y="566" class="nh">Viewer Data Builder</text>
+  <text x="52" y="582" class="ns">build_viewer_data.py</text>
+  <text x="52" y="597" class="nd">SHA-256 A/B side swap</text>
+
+  <rect x="285" y="546" width="230" height="60" class="node-eval"/>
+  <text x="297" y="566" class="nh">Hybrid Resolver</text>
+  <text x="297" y="582" class="ns">hybrid.py -> final_votes.json</text>
+  <text x="297" y="597" class="nd">Human review overrides VLM</text>
+
+  <rect x="540" y="546" width="228" height="60" class="node-eval"/>
+  <text x="552" y="566" class="nh">Bradley-Terry ELO Fitter</text>
+  <text x="552" y="582" class="ns">aggregate.py -> elos.json</text>
+  <text x="552" y="597" class="nd">MM MLE · 1300-centered · 5 axes</text>
+
+  <rect x="40" y="618" width="475" height="54" class="node-ext"/>
+  <text x="52" y="638" class="nh">Optional VLM-as-a-Judge CLI Path</text>
+  <text x="52" y="654" class="ns">render_views.py (Playwright) -> renders/ -> vlm_judge.py (.env · Gemini / OpenAI-compat)</text>
+
+  <!-- LAYER 5B -->
+  <rect x="804" y="512" width="412" height="174" class="group"/>
+  <text x="820" y="532" class="group-lbl">LAYER 5B · OBJECTIVE PIPELINE (5B - Objective Pipeline/)</text>
+
+  <rect x="820" y="546" width="380" height="126" class="node-eval"/>
+  <text x="834" y="570" class="nh">Deterministic Rubric Scorer (score.py)</text>
+  <text x="834" y="588" class="ns">Cache metrics.json -> objective_scores.json</text>
+  <text x="834" y="608" class="nd">• Face-normalized ratios &amp; within-TC rank normalization [1..100]</text>
+  <text x="834" y="626" class="nd">• 4 Dimensions: Integrity (50%) · Texturing (35%) · Symmetry (15%)</text>
+  <text x="834" y="644" class="nd">• Efficiency (0%, report-only) · Non-compensatory geometric mean</text>
+  <text x="834" y="661" class="ns">Runs automatically inside run_pipeline() &amp; POST /api/refresh</text>
+
+  <!-- GROUP 5: FUSION, LEADERBOARD & FILESYSTEM -->
+  <rect x="24" y="706" width="760" height="150" class="group"/>
+  <text x="40" y="726" class="group-lbl">SYNTHESIS &amp; OUTPUT (LAYERS 6–7)</text>
+
+  <rect x="40" y="742" width="445" height="98" class="node-eval"/>
+  <text x="54" y="764" class="nh">Layer 6 · MCDA Fusion (6 - Fusion Layer/)</text>
+  <text x="54" y="781" class="ns">settings.py · constraints.py · mcda.py · fuse.py -> fused_scores.json</text>
+  <text x="54" y="799" class="nd">1. Hard constraints (degenerate reject, watertight penalty)</text>
+  <text x="54" y="815" class="nd">2. Optional Pareto flags · 3. SAW / TOPSIS / PROMETHEE / VIKOR / ELECTRE</text>
+  <text x="54" y="831" class="nd">4. 1300-centered fused score + 5-point weight sensitivity sweep</text>
+
+  <rect x="515" y="742" width="253" height="98" class="node-eval"/>
+  <text x="529" y="764" class="nh">Layer 7 · Leaderboard</text>
+  <text x="529" y="781" class="ns">7 - Leaderboard/</text>
+  <text x="529" y="799" class="nd">build_leaderboard.py</text>
+  <text x="529" y="815" class="nd">Renders standalone HTML</text>
+  <text x="529" y="831" class="nd">Top-3 podium + star table</text>
+
+  <!-- FILESYSTEM STORAGE -->
+  <rect x="804" y="706" width="412" height="150" class="group"/>
+  <text x="820" y="726" class="group-lbl">LOCAL FILESYSTEM STORAGE</text>
+
+  <rect x="820" y="742" width="184" height="98" class="node-store"/>
+  <text x="832" y="764" class="nh">Benchmark Assets</text>
+  <text x="832" y="781" class="ns">TEST CASES/TC00x GLB/</text>
+  <text x="832" y="798" class="nd">35 compressed GLBs</text>
+  <text x="832" y="814" class="ns">benchmark_assets/</text>
+  <text x="832" y="829" class="nd">Ref images + gen log</text>
+
+  <rect x="1016" y="742" width="184" height="98" class="node-store"/>
+  <text x="1028" y="764" class="nh">Mesh &amp; Metric Cache</text>
+  <text x="1028" y="781" class="ns">Cache Storage Layer/</text>
+  <text x="1028" y="798" class="nd">cache/&lt;TC&gt;/&lt;M&gt;/</text>
+  <text x="1028" y="814" class="nd">model.glb · metrics.json</text>
+  <text x="1028" y="829" class="nd">metadata.json</text>
+
+  <!-- CONNECTORS -->
+  <!-- UI <-> Server -->
+  <path d="M 178 182 L 178 248" class="edge-accent"/>
+  <path d="M 482 182 L 482 248" class="edge-accent"/>
+  <path d="M 755 182 L 755 248" class="edge"/>
+  <path d="M 315 144 L 338 144" class="edge-dash"/>
+
+  <!-- Server <-> Runs -->
+  <path d="M 800 280 L 822 280" class="edge-accent"/>
+
+  <!-- Server -> Prep Pipeline -->
+  <path d="M 142 310 L 142 376" class="edge"/>
+  <path d="M 374 310 L 374 376" class="edge"/>
+
+  <!-- L1 -> L2 -> L3 -> L4 -> Cache -->
+  <path d="M 245 427 L 270 427" class="edge"/>
+  <path d="M 477 427 L 502 427" class="edge"/>
+  <path d="M 709 427 L 734 427" class="edge"/>
+  <path d="M 951 427 L 976 427" class="edge"/>
+
+  <!-- Cache -> 5B and 5A -->
+  <path d="M 1089 476 L 1089 544" class="edge"/>
+  <path d="M 1010 476 L 1010 498 L 150 498 L 150 544" class="edge"/>
+
+  <!-- 5A flow -->
+  <path d="M 990 310 L 990 332 L 400 332 L 400 544" class="edge-accent"/>
+  <path d="M 515 576 L 538 576" class="edge"/>
+  <path d="M 277 618 L 277 608 L 350 608" class="edge-dash"/>
+
+  <!-- 5A & 5B -> Fusion -> Leaderboard -->
+  <path d="M 654 606 L 654 694 L 220 694 L 220 740" class="edge"/>
+  <path d="M 980 672 L 980 694 L 350 694 L 350 740" class="edge"/>
+  <path d="M 485 791 L 513 791" class="edge"/>
+
+  <!-- Storage links -->
+  <path d="M 1108 672 L 1108 740" class="edge-dash"/>
+  <path d="M 912 740 L 912 700 L 844 700 L 844 478" class="edge-dash"/>
+
+  <!-- Edge Labels -->
+  <rect x="184" y="200" width="90" height="14" class="elbl-bg"/>
+  <text x="188" y="210" class="elbl">/api/* JSON</text>
+  <rect x="488" y="200" width="94" height="14" class="elbl-bg"/>
+  <text x="492" y="210" class="elbl">POST /api/vote</text>
+  <rect x="650" y="200" width="96" height="14" class="elbl-bg"/>
+  <text x="654" y="210" class="elbl">/api/refresh</text>
+  <rect x="406" y="492" width="136" height="14" class="elbl-bg"/>
+  <text x="410" y="502" class="elbl">enriched_matchups.json</text>
+  <rect x="228" y="688" width="114" height="14" class="elbl-bg"/>
+  <text x="232" y="698" class="elbl">elos + obj scores</text>
+</svg>

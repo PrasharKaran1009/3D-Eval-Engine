@@ -31,7 +31,7 @@ OUT_PATH = os.path.join(HERE, "matchups.json")
 
 def load_prompts(path: str = PROMPTS_PATH) -> list[dict]:
     """Load [{'id','description'}, ...] from prompts.json."""
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         prompts = json.load(f)["prompts"]
     ids = [p["id"] for p in prompts]
     if len(set(ids)) != len(ids):
@@ -63,7 +63,7 @@ def generate_matchups() -> list[Matchup]:
 
 
 def save_matchups(matchups: list[Matchup], path: str = OUT_PATH) -> None:
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump([m.to_dict() for m in matchups], f, indent=2)
 
 

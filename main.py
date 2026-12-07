@@ -28,17 +28,45 @@ from __future__ import annotations
 
 import argparse
 import base64
+import binascii
 import copy
+import hashlib
 import json
+import logging
 import os
 import re
 import shutil
+import subprocess
 import sys
+import tempfile
+import threading
+import urllib.parse
 import webbrowser
 import zipfile
 from datetime import datetime, timezone
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+LOG = logging.getLogger("3d_eval")
+_STATE_LOCK = threading.RLock()
+
+MAX_JSON_BODY_BYTES = 1 * 1024 * 1024       # 1 MB for normal JSON API requests
+MAX_UPLOAD_BODY_BYTES = 100 * 1024 * 1024   # 100 MB for base64 GLB uploads
+VALID_VOTE_AXES = frozenset({
+    "prompt_alignment",
+    "texture_material",
+    "form_proportion",
+    "mesh_integrity",
+    "overall",
+})
+VALID_VOTE_CHOICES = frozenset({"A", "B", "tie"})
+UNSAFE_FILENAME_RE = re.compile(r'[\x00-\x1f<>:"/\\|?*]')
+BLOCKED_STATIC_EXTS = frozenset({".py", ".pyc", ".pyo", ".key", ".pem", ".env"})
+
+
+class _PayloadTooLarge(Exception):
+    """Raised when an HTTP request body exceeds the endpoint size cap."""
+
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 for _layer in ("2 - Input Layer",
@@ -55,10 +83,30 @@ for _layer in ("2 - Input Layer",
 import byom_validator             # noqa: E402  Layer 2
 import generate_matchups          # noqa: E402  Layer 3
 import scheduler                  # noqa: E402  Layer 4
-import cache                      # noqa: E402  Layer 5
-import build_viewer_data          # noqa: E402  Layer 6A
+import build_viewer_data          # noqa: E402  Layer 5A
 import score as objective_score   # noqa: E402  Layer 5B
-import settings                    # noqa: E402  Layer 7 (global settings)
+import settings                   # noqa: E402  Layer 6 (global settings)
+
+_CACHE_MODULE = None
+
+
+def _get_cache_module():
+    """Lazy-load Cache Storage Layer/cache.py (which requires trimesh + pymeshlab).
+
+    Keeping this import lazy allows `--viewer-only`, API routes, and unit tests
+    to run even in lightweight environments where geometry extractors are absent.
+    """
+    global _CACHE_MODULE
+    if _CACHE_MODULE is None:
+        try:
+            import cache as _cache_mod
+        except ModuleNotFoundError as exc:
+            raise RuntimeError(
+                f"Mesh extraction dependency missing ({exc.name}). "
+                "Install requirements with: pip install -r requirements.txt"
+            ) from exc
+        _CACHE_MODULE = _cache_mod
+    return _CACHE_MODULE
 
 ENRICHED_PATH = os.path.join(ROOT, "enriched_matchups.json")
 
@@ -99,13 +147,63 @@ def _display_sides(matchup_id) -> dict:
     Reading the pair order from enriched_matchups instead would map every ballot
     back to the *unswapped* order and silently invert half the votes.
     """
-    with open(VIEWER_DATA_PATH) as f:
+    with open(VIEWER_DATA_PATH, encoding="utf-8") as f:
         entries = json.load(f).get("matchups", [])
     for m in entries:
         if m["matchup_id"] == matchup_id:
             return {"matchup_id": m["matchup_id"], "prompt_id": m["prompt_id"],
                     "a_model": m["_a_model"], "b_model": m["_b_model"]}
     raise KeyError(f"unknown matchup_id {matchup_id}")
+
+
+def _write_json_atomic(path: str, data) -> None:
+    """Atomically write UTF-8 JSON to disk so concurrent readers never see half-writes."""
+    parent = os.path.dirname(os.path.abspath(path))
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp, path)
+    except Exception:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+        raise
+
+
+def _is_allowed_static_path(raw_path: str) -> bool:
+    """Restrict static HTTP serving to UI and asset paths; block secrets and source files."""
+    path_only = raw_path.split("?", 1)[0].split("#", 1)[0]
+    decoded = urllib.parse.unquote(path_only).replace("\\", "/")
+    if "\x00" in decoded:
+        return False
+
+    parts = [p for p in decoded.split("/") if p]
+    if not parts:
+        return True  # "/" serves index.html
+
+    for part in parts:
+        if part in (".", "..") or part.startswith("."):
+            return False  # blocks .env, .git, .gemini, traversal
+
+    ext = os.path.splitext(parts[-1])[1].lower()
+    if ext in BLOCKED_STATIC_EXTS:
+        return False
+
+    top = parts[0]
+    if len(parts) == 1:
+        return top == "index.html"
+    if top in ("frontend", "TEST CASES", "benchmark_assets", "docs"):
+        return True
+    if top == "Cache Storage Layer":
+        return len(parts) >= 2 and parts[1] == "cache"
+    if top == "5A - Subjective Pipeline":
+        if len(parts) == 2 and parts[1] in ("preview.html", "viewer_data.json"):
+            return True
+        return len(parts) >= 2 and parts[1] == "renders"
+    if top == "7 - Leaderboard":
+        return len(parts) == 2 and parts[1] == "leaderboard.html"
+    return False
 
 
 def ensure_session_votes() -> str:
@@ -118,19 +216,19 @@ def ensure_session_votes() -> str:
     copy the committed file is never touched again: reads and writes both go
     through the session file, which is gitignored.
     """
-    os.makedirs(SESSION_DIR, exist_ok=True)
-    if not os.path.exists(SESSION_VOTES_PATH):
-        seed = []
-        for src in (os.path.join(EXAMPLE_DIR, "votes.json"), VOTES_PATH):
-            if os.path.exists(src):
-                try:
-                    seed = _load_json(src)
-                    break
-                except (ValueError, OSError):
-                    continue
-        with open(SESSION_VOTES_PATH, "w") as f:
-            json.dump(seed, f, indent=2)
-    return SESSION_VOTES_PATH
+    with _STATE_LOCK:
+        os.makedirs(SESSION_DIR, exist_ok=True)
+        if not os.path.exists(SESSION_VOTES_PATH):
+            seed = []
+            for src in (os.path.join(EXAMPLE_DIR, "votes.json"), VOTES_PATH):
+                if os.path.exists(src):
+                    try:
+                        seed = _load_json(src)
+                        break
+                    except (ValueError, OSError):
+                        continue
+            _write_json_atomic(SESSION_VOTES_PATH, seed)
+        return SESSION_VOTES_PATH
 
 
 def record_vote(payload: dict) -> dict:
@@ -146,6 +244,27 @@ def record_vote(payload: dict) -> dict:
     and 'human' vs 'vlm:<model>' remain distinct keys (needed for the hybrid
     flow, where a human review must sit alongside the VLM first pass).
     """
+    if not isinstance(payload, dict):
+        raise ValueError("vote payload must be a JSON object")
+    if "matchup_id" not in payload:
+        raise ValueError("missing required field: matchup_id")
+
+    raw_ballots = payload.get("ballots")
+    if not isinstance(raw_ballots, dict) or not raw_ballots:
+        raise ValueError("ballots must be a non-empty object")
+    clean_ballots = {}
+    for axis, choice in raw_ballots.items():
+        if axis not in VALID_VOTE_AXES:
+            raise ValueError(f"unknown ballot axis {axis!r}")
+        if choice not in VALID_VOTE_CHOICES:
+            raise ValueError(f"invalid ballot choice {choice!r} for {axis!r}")
+        clean_ballots[axis] = choice
+
+    raw_voter = payload.get("voter", "anon")
+    if not isinstance(raw_voter, str) or not raw_voter.strip():
+        raise ValueError("voter must be a non-empty string")
+    voter = raw_voter.strip()[:120]
+
     m = _display_sides(payload["matchup_id"])
 
     record = {
@@ -154,29 +273,28 @@ def record_vote(payload: dict) -> dict:
         # A/B here are the sides AS DISPLAYED, de-randomized back to real ids.
         "model_a": m["a_model"],
         "model_b": m["b_model"],
-        "ballots": payload["ballots"],    # {param: 'A'|'B'|'tie'}
-        "voter": payload.get("voter", "anon"),
+        "ballots": clean_ballots,    # {param: 'A'|'B'|'tie'}
+        "voter": voter,
         "ts": datetime.now(timezone.utc).isoformat(),
     }
-    votes_path = ensure_session_votes()
-    votes = []
-    if os.path.exists(votes_path):
-        with open(votes_path) as f:
-            votes = json.load(f)
+    with _STATE_LOCK:
+        votes_path = ensure_session_votes()
+        votes = []
+        if os.path.exists(votes_path):
+            votes = _load_json(votes_path)
 
-    key = (record["matchup_id"], record["voter"])
-    for i, v in enumerate(votes):
-        if (v.get("matchup_id"), v.get("voter")) == key:
-            votes[i] = record
-            replaced = True
-            break
-    else:
-        votes.append(record)
-        replaced = False
+        key = (record["matchup_id"], record["voter"])
+        for i, v in enumerate(votes):
+            if (v.get("matchup_id"), v.get("voter")) == key:
+                votes[i] = record
+                replaced = True
+                break
+        else:
+            votes.append(record)
+            replaced = False
 
-    with open(votes_path, "w") as f:
-        json.dump(votes, f, indent=2)
-    return {"ok": True, "total_votes": len(votes), "replaced": replaced}
+        _write_json_atomic(votes_path, votes)
+        return {"ok": True, "total_votes": len(votes), "replaced": replaced}
 
 
 # --------------------------------------------------------------------------- #
@@ -191,7 +309,7 @@ GENLOG_PATH = os.path.join(ROOT, "benchmark_assets", "generation_log.json")
 
 
 def _load_json(path: str):
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -199,7 +317,6 @@ def _gen_seconds(text) -> float | None:
     """'4 minutes 6 seconds' -> 246.0 ; tolerant of singular/missing parts."""
     if not text:
         return None
-    import re
     m = re.search(r"(\d+)\s*min", text)
     s = re.search(r"(\d+)\s*sec", text)
     total = (int(m.group(1)) * 60 if m else 0) + (int(s.group(1)) if s else 0)
@@ -226,18 +343,25 @@ def load_catalog() -> dict:
             "test_cases": cat.get("test_cases", [])}
 
 
-def _testcase_zip(tc: str) -> str | None:
-    """Locate the archive for a test case, if any.
-
-    Both spellings are accepted: `TC001.zip` (the contract's name) and
-    `TC001 GLB.zip` (what currently ships), so renaming the packs on disk
-    can't silently break the bootstrap.
-    """
+def _testcase_zips(tc: str) -> list[str]:
+    """Locate archive(s) for a test case: single zip or split TC00x.partNN.zip set."""
     for cand in (f"{tc}.zip", f"{tc} GLB.zip"):
         p = os.path.join(TESTCASES_DIR, cand)
         if os.path.exists(p):
-            return p
-    return None
+            return [p]
+    if not os.path.isdir(TESTCASES_DIR):
+        return []
+    return sorted(
+        os.path.join(TESTCASES_DIR, e.name)
+        for e in os.scandir(TESTCASES_DIR)
+        if e.is_file() and re.fullmatch(rf"{re.escape(tc)}\.part\d+\.zip", e.name, re.IGNORECASE)
+    )
+
+
+def _testcase_zip(tc: str) -> str | None:
+    """Backward-compatible single-archive lookup (first matching archive if any)."""
+    zips = _testcase_zips(tc)
+    return zips[0] if zips else None
 
 
 def _testcase_dir(tc: str) -> str:
@@ -251,7 +375,7 @@ def _testcase_available(tc: str) -> bool:
             e.name.lower().endswith((".glb", ".gltf", ".obj", ".fbx"))
             for e in os.scandir(folder) if e.is_file()):
         return True
-    return _testcase_zip(tc) is not None
+    return bool(_testcase_zips(tc))
 
 
 def api_catalog() -> dict:
@@ -285,30 +409,31 @@ def ensure_testcases(tc_ids) -> dict:
         if os.path.isdir(folder):
             skipped.append(tc)
             continue
-        zpath = _testcase_zip(tc)
-        if zpath is None:
+        zpaths = _testcase_zips(tc)
+        if not zpaths:
             missing.append(tc)
             continue
         prefix = f"{tc} GLB/"
-        with zipfile.ZipFile(zpath) as z:
-            for info in z.infolist():
-                name = info.filename.replace("\\", "/")
-                if info.is_dir() or name.startswith("__MACOSX/"):
-                    continue
-                # the archives wrap everything in "<TC> GLB/" — strip it so the
-                # meshes land in `folder`, not `folder/<TC> GLB/`
-                rel = name[len(prefix):] if name.startswith(prefix) else name
-                base = os.path.basename(rel)
-                if not base or base.startswith("._") or base == ".DS_Store":
-                    continue
-                if os.path.isabs(rel) or ".." in rel.split("/"):
-                    continue                      # zip-slip guard
-                dest = os.path.join(folder, rel)
-                os.makedirs(os.path.dirname(dest), exist_ok=True)
-                with z.open(info) as src, open(dest, "wb") as out:
-                    shutil.copyfileobj(src, out)
+        for zpath in zpaths:
+            with zipfile.ZipFile(zpath) as z:
+                for info in z.infolist():
+                    name = info.filename.replace("\\", "/")
+                    if info.is_dir() or name.startswith("__MACOSX/"):
+                        continue
+                    # the archives wrap everything in "<TC> GLB/" — strip it so the
+                    # meshes land in `folder`, not `folder/<TC> GLB/`
+                    rel = name[len(prefix):] if name.startswith(prefix) else name
+                    base = os.path.basename(rel)
+                    if not base or base.startswith("._") or base == ".DS_Store":
+                        continue
+                    if os.path.isabs(rel) or ".." in rel.split("/"):
+                        continue                      # zip-slip guard
+                    dest = os.path.join(folder, rel)
+                    os.makedirs(os.path.dirname(dest), exist_ok=True)
+                    with z.open(info) as src, open(dest, "wb") as out:
+                        shutil.copyfileobj(src, out)
         extracted.append(tc)
-        print(f"[pack] extracted {os.path.basename(zpath)} -> "
+        print(f"[pack] extracted {len(zpaths)} archive(s) -> "
               f"{os.path.relpath(folder, ROOT)}/")
     return {"extracted": extracted, "present": skipped, "missing": missing}
 
@@ -348,17 +473,15 @@ def ensure_registry() -> bool:
             "metadata": {k: m[k] for k in ("vendor", "credits")
                          if m.get(k) not in (None, "")},
         } for m in cat["models"]]
-        with open(MODELS_PATH, "w") as f:
-            json.dump({"registry_version": 1, "n": len(models),
-                       "models": models}, f, indent=2)
+        _write_json_atomic(MODELS_PATH, {"registry_version": 1, "n": len(models),
+                                         "models": models})
         print(f"[L1] seeded models.json from catalog ({len(models)} models)")
     if not os.path.exists(PROMPTS_PATH):
         prompts = [{"id": t["id"], "subject": t.get("subject", ""),
                     "description": t.get("description", ""),
                     "reference_images": list(t.get("reference_images") or [])}
                    for t in cat["test_cases"]]
-        with open(PROMPTS_PATH, "w") as f:
-            json.dump({"benchmark_version": 1, "prompts": prompts}, f, indent=2)
+        _write_json_atomic(PROMPTS_PATH, {"benchmark_version": 1, "prompts": prompts})
         print(f"[L1] seeded prompts.json from catalog ({len(prompts)} test cases)")
     return True
 
@@ -370,14 +493,15 @@ def reset_benchmark() -> dict:
     NOT touch votes, scores or the mesh cache — catalog ids are fixed, so a
     widened selection still lines up with everything already computed.
     """
-    for p in (MODELS_PATH, PROMPTS_PATH):
-        if os.path.exists(p):
-            os.remove(p)
-    ensure_registry()
-    models = _load_json(MODELS_PATH)["models"]
-    _write_fingerprint(_registry_fingerprint(models), "demo")
-    return {"ok": True, "mode": "demo", "models": len(models),
-            "test_cases": len(_load_json(PROMPTS_PATH)["prompts"])}
+    with _STATE_LOCK:
+        for p in (MODELS_PATH, PROMPTS_PATH):
+            if os.path.exists(p):
+                os.remove(p)
+        ensure_registry()
+        models = _load_json(MODELS_PATH)["models"]
+        _write_fingerprint(_registry_fingerprint(models), "demo")
+        return {"ok": True, "mode": "demo", "models": len(models),
+                "test_cases": len(_load_json(PROMPTS_PATH)["prompts"])}
 
 
 def api_registry() -> dict:
@@ -529,7 +653,6 @@ RUN_FILES = {
 
 
 def _registry_fingerprint(models: list) -> str:
-    import hashlib
     key = "|".join(sorted(
         f"{(m.get('name') or '').strip().lower()}::{(m.get('source') or 'BYOM').upper()}"
         for m in models))
@@ -581,12 +704,15 @@ def _read_mode() -> str:
 
 def _write_fingerprint(fp: str, mode: str | None = None) -> None:
     """Persist the run pointer. `mode` defaults to whatever is already stored."""
-    os.makedirs(RUNS_DIR, exist_ok=True)
-    if mode not in ("demo", "byom"):
-        mode = _read_mode()
-    with open(RUN_STATE_PATH, "w") as f:
-        json.dump({"fingerprint": fp, "mode": mode,
-                   "updated": datetime.now(timezone.utc).isoformat()}, f, indent=2)
+    with _STATE_LOCK:
+        os.makedirs(RUNS_DIR, exist_ok=True)
+        if mode not in ("demo", "byom"):
+            mode = _read_mode()
+        _write_json_atomic(RUN_STATE_PATH, {
+            "fingerprint": fp,
+            "mode": mode,
+            "updated": datetime.now(timezone.utc).isoformat(),
+        })
 
 
 def _snapshot_run(dest_dir: str) -> None:
@@ -615,22 +741,23 @@ def restore_example() -> dict:
     there), so 'Load example' resets the visitor's own copy and leaves the
     committed 105-ballot file byte-identical.
     """
-    if not os.path.isdir(EXAMPLE_DIR):
-        raise ValueError("no example snapshot exists yet")
-    for fname, dest in RUN_FILES.items():
-        src = os.path.join(EXAMPLE_DIR, fname)
-        if os.path.exists(src):
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            shutil.copy2(src, dest)
-    # final_votes.json is DERIVED from the ballots; a leftover from another run
-    # would otherwise outrank the restored ones in aggregate.load_records().
-    try:
-        os.remove(FINAL_VOTES_PATH)
-    except FileNotFoundError:
-        pass
-    _write_fingerprint(_registry_fingerprint(_load_json(MODELS_PATH)["models"]),
-                       _detect_mode())
-    return {"ok": True, "restored": "example", "mode": _read_mode()}
+    with _STATE_LOCK:
+        if not os.path.isdir(EXAMPLE_DIR):
+            raise ValueError("no example snapshot exists yet")
+        for fname, dest in RUN_FILES.items():
+            src = os.path.join(EXAMPLE_DIR, fname)
+            if os.path.exists(src):
+                os.makedirs(os.path.dirname(dest), exist_ok=True)
+                shutil.copy2(src, dest)
+        # final_votes.json is DERIVED from the ballots; a leftover from another run
+        # would otherwise outrank the restored ones in aggregate.load_records().
+        try:
+            os.remove(FINAL_VOTES_PATH)
+        except FileNotFoundError:
+            pass
+        _write_fingerprint(_registry_fingerprint(_load_json(MODELS_PATH)["models"]),
+                           _detect_mode())
+        return {"ok": True, "restored": "example", "mode": _read_mode()}
 
 
 def _fork_run(wipe_cache: bool = True) -> None:
@@ -646,27 +773,26 @@ def _fork_run(wipe_cache: bool = True) -> None:
 
     The committed 5A votes.json is NEVER written here — only the session copy.
     """
-    ensure_example_snapshot()
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    _snapshot_run(os.path.join(RUNS_DIR, f"archive_{stamp}"))
-    for dest in (ELOS_PATH, OBJ_PATH, FUSED_PATH, VIEWER_DATA_PATH, ENRICHED_PATH,
-                 FINAL_VOTES_PATH):
-        try:
-            os.remove(dest)
-        except FileNotFoundError:
-            pass
-    os.makedirs(SESSION_DIR, exist_ok=True)
-    with open(SESSION_VOTES_PATH, "w") as f:
-        json.dump([], f)
-    if wipe_cache and os.path.isdir(CACHE_ROOT):
-        shutil.rmtree(CACHE_ROOT, ignore_errors=True)
+    with _STATE_LOCK:
+        ensure_example_snapshot()
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        _snapshot_run(os.path.join(RUNS_DIR, f"archive_{stamp}"))
+        for dest in (ELOS_PATH, OBJ_PATH, FUSED_PATH, VIEWER_DATA_PATH, ENRICHED_PATH,
+                     FINAL_VOTES_PATH):
+            try:
+                os.remove(dest)
+            except FileNotFoundError:
+                pass
+        os.makedirs(SESSION_DIR, exist_ok=True)
+        _write_json_atomic(SESSION_VOTES_PATH, [])
+        if wipe_cache and os.path.isdir(CACHE_ROOT):
+            shutil.rmtree(CACHE_ROOT, ignore_errors=True)
 
 
 def _run_scripts(*specs) -> None:
     """Run layer scripts in order. A spec is either "path/to.py" or a tuple
     ("path/to.py", "--flag", "value") — the args form is what lets the refresh
     chain point hybrid.py at the session ballots instead of the committed ones."""
-    import subprocess
     for spec in specs:
         script, *extra = (spec,) if isinstance(spec, str) else list(spec)
         r = subprocess.run([sys.executable, os.path.join(ROOT, script), *extra],
@@ -757,26 +883,23 @@ def _save_registry_demo(payload: dict) -> dict:
                      cached meshes and votes would silently re-attach to catalog
                      models, so archive it and start clean.
     """
-    models, prompts = _demo_registry(payload)
-    new_fp = _registry_fingerprint(models)
-    prev_fp, prev_mode = _read_fingerprint(), _read_mode()
-    forked = prev_mode != "demo" and prev_fp is not None and prev_fp != new_fp
-    if forked:
-        _fork_run(wipe_cache=True)
+    with _STATE_LOCK:
+        models, prompts = _demo_registry(payload)
+        new_fp = _registry_fingerprint(models)
+        prev_fp, prev_mode = _read_fingerprint(), _read_mode()
+        forked = prev_mode != "demo" and prev_fp is not None and prev_fp != new_fp
+        if forked:
+            _fork_run(wipe_cache=True)
 
-    with open(MODELS_PATH, "w") as f:
-        json.dump({"registry_version": 1, "n": len(models), "models": models},
-                  f, indent=2)
-    with open(PROMPTS_PATH, "w") as f:
-        json.dump({"benchmark_version": 1, "prompts": prompts}, f, indent=2)
-    if payload.get("judge"):
-        with open(JUDGE_PATH, "w") as f:
-            json.dump(payload["judge"], f, indent=2)
+        _write_json_atomic(MODELS_PATH, {"registry_version": 1, "n": len(models), "models": models})
+        _write_json_atomic(PROMPTS_PATH, {"benchmark_version": 1, "prompts": prompts})
+        if payload.get("judge"):
+            _write_json_atomic(JUDGE_PATH, payload["judge"])
 
-    _write_fingerprint(new_fp, "demo")
-    return {"ok": True, "mode": "demo", "path": "BYOM", "forked": forked,
-            "models": [{"id": m["id"], "name": m["name"]} for m in models],
-            "test_cases": [p["id"] for p in prompts]}
+        _write_fingerprint(new_fp, "demo")
+        return {"ok": True, "mode": "demo", "path": "BYOM", "forked": forked,
+                "models": [{"id": m["id"], "name": m["name"]} for m in models],
+                "test_cases": [p["id"] for p in prompts]}
 
 
 def save_registry(payload: dict) -> dict:
@@ -860,36 +983,34 @@ def save_registry(payload: dict) -> dict:
             entry["api_key_env"] = m.get("api_key_env") or f"{mid}_API_KEY"
         models.append(entry)
 
-    with open(MODELS_PATH, "w") as f:
-        json.dump({"registry_version": 1, "n": len(models), "models": models}, f, indent=2)
+    with _STATE_LOCK:
+        _write_json_atomic(MODELS_PATH, {"registry_version": 1, "n": len(models), "models": models})
 
-    # ---- benchmark suite -------------------------------------------------- #
-    bench = payload.get("benchmark")
-    if bench:
-        old = {p["id"]: p for p in _load_json(PROMPTS_PATH)["prompts"]} \
-            if os.path.exists(PROMPTS_PATH) else {}
-        prompts = []
-        for b in bench:
-            prev = old.get(b["id"], {})
-            prompts.append({
-                "id": b["id"],
-                "subject": b.get("subject", prev.get("subject", "")),
-                "description": b.get("description", prev.get("description", "")),
-                "reference_images": b.get("reference_images",
-                                          prev.get("reference_images", [])),
-            })
-        with open(PROMPTS_PATH, "w") as f:
-            json.dump({"benchmark_version": 1, "prompts": prompts}, f, indent=2)
+        # ---- benchmark suite -------------------------------------------------- #
+        bench = payload.get("benchmark")
+        if bench:
+            old = {p["id"]: p for p in _load_json(PROMPTS_PATH)["prompts"]} \
+                if os.path.exists(PROMPTS_PATH) else {}
+            prompts = []
+            for b in bench:
+                prev = old.get(b["id"], {})
+                prompts.append({
+                    "id": b["id"],
+                    "subject": b.get("subject", prev.get("subject", "")),
+                    "description": b.get("description", prev.get("description", "")),
+                    "reference_images": b.get("reference_images",
+                                              prev.get("reference_images", [])),
+                })
+            _write_json_atomic(PROMPTS_PATH, {"benchmark_version": 1, "prompts": prompts})
 
-    # ---- judge config ----------------------------------------------------- #
-    if payload.get("judge"):
-        with open(JUDGE_PATH, "w") as f:
-            json.dump(payload["judge"], f, indent=2)
+        # ---- judge config ----------------------------------------------------- #
+        if payload.get("judge"):
+            _write_json_atomic(JUDGE_PATH, payload["judge"])
 
-    _write_fingerprint(new_fp, "byom")
-    return {"ok": True, "mode": "byom",
-            "models": [{"id": m["id"], "name": m["name"]} for m in models],
-            "path": models[0]["source"], "forked": forked}
+        _write_fingerprint(new_fp, "byom")
+        return {"ok": True, "mode": "byom",
+                "models": [{"id": m["id"], "name": m["name"]} for m in models],
+                "path": models[0]["source"], "forked": forked}
 
 
 def save_upload(tc: str, model_name: str, ext: str, blob: bytes) -> dict:
@@ -902,7 +1023,8 @@ def save_upload(tc: str, model_name: str, ext: str, blob: bytes) -> dict:
     if not re.fullmatch(r"TC\d{3}", tc):
         raise ValueError(f"bad test-case id {tc!r} — expected TC001-style")
     name = (model_name or "").strip()
-    if not name or "/" in name or "\\" in name:
+    if (not name or ".." in name or name in (".", "..")
+            or UNSAFE_FILENAME_RE.search(name) or len(name) > 120):
         raise ValueError(f"bad model name {model_name!r}")
     ext = (ext or "glb").lower().lstrip(".")
     if ext not in {"glb", "gltf", "obj", "fbx"}:
@@ -913,21 +1035,41 @@ def save_upload(tc: str, model_name: str, ext: str, blob: bytes) -> dict:
     folder = os.path.join(TESTCASES_DIR, f"{tc} GLB")
     os.makedirs(folder, exist_ok=True)
     dest = os.path.join(folder, f"{tc}_{name}.{ext}")
-    with open(dest, "wb") as f:
-        f.write(blob)
+    real_folder = os.path.realpath(folder)
+    real_dest = os.path.realpath(dest)
+    if os.path.commonpath([real_folder, real_dest]) != real_folder:
+        raise ValueError(f"unsafe destination path for {model_name!r}")
+
+    with _STATE_LOCK:
+        existed = os.path.exists(dest)
+        fd, tmp = tempfile.mkstemp(prefix=".upload_", suffix=f".{ext}", dir=folder)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(blob)
+            os.replace(tmp, dest)
+        except Exception:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            raise
     return {"ok": True, "path": os.path.relpath(dest, ROOT),
-            "bytes": len(blob), "replaced": False}
+            "bytes": len(blob), "replaced": existed}
 
 
 class ViewerHandler(SimpleHTTPRequestHandler):
-    """Static file server + JSON API (GET /api/*, POST /api/vote|refresh)."""
+    """Static file server (allowlisted paths) + JSON API (GET/POST /api/*)."""
 
     def do_GET(self):
         path = self.path.split("?", 1)[0]
         if path in API_GET:
             self._respond(API_GET[path])
-        else:
-            super().do_GET()
+            return
+        if path.startswith("/api/"):
+            self._send_json(404, {"ok": False, "error": f"unknown endpoint {path}"})
+            return
+        if not _is_allowed_static_path(self.path):
+            self._send_json(403, {"ok": False, "error": "access denied"})
+            return
+        super().do_GET()
 
     def do_POST(self):
         path = self.path.split("?", 1)[0]
@@ -942,34 +1084,54 @@ class ViewerHandler(SimpleHTTPRequestHandler):
             "/api/reset-benchmark": lambda: reset_benchmark(),
         }.get(path)
         if handler is None:
-            self.send_error(404)
+            self._send_json(404, {"ok": False, "error": f"unknown endpoint {path}"})
         else:
             self._respond(handler)
 
-    def _body(self) -> dict:
-        n = int(self.headers.get("Content-Length", 0))
-        return json.loads(self.rfile.read(n)) if n else {}
+    def _body(self, max_bytes: int = MAX_JSON_BODY_BYTES) -> dict:
+        raw_len = self.headers.get("Content-Length", "0")
+        try:
+            n = int(raw_len)
+        except ValueError as exc:
+            raise ValueError("invalid Content-Length header") from exc
+        if n < 0:
+            raise ValueError("invalid Content-Length header")
+        if n > max_bytes:
+            raise _PayloadTooLarge(f"request body exceeds limit ({max_bytes} bytes)")
+        if n == 0:
+            return {}
+        try:
+            data = json.loads(self.rfile.read(n))
+        except (ValueError, UnicodeDecodeError) as exc:
+            raise ValueError(f"invalid JSON body: {exc}") from exc
+        if not isinstance(data, dict):
+            raise ValueError("JSON body must be an object")
+        return data
+
+    def _send_json(self, status: int, payload: dict) -> None:
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
 
     def _respond(self, fn):
         try:
             result = fn()
-            body = json.dumps(result).encode()
-            self.send_response(200)
-            self.send_header("Content-Type", "application/json")
-            self.send_header("Content-Length", str(len(body)))
-            self.end_headers()
-            self.wfile.write(body)
+            self._send_json(200, result)
+        except _PayloadTooLarge as e:
+            self._send_json(413, {"ok": False, "error": str(e)})
         except SystemExit as e:
             # run_pipeline signals a failed Layer 2 gate with SystemExit, which
-            # derives from BaseException — so without this clause it escapes both
-            # handlers below, kills the worker thread, and the browser sees a
-            # dropped connection (curl reports 000) instead of the validation
-            # report it needs to show the user.
-            self.send_error(400, str(e) or "pipeline aborted")
+            # derives from BaseException — catch it so the browser receives a
+            # structured 400 error instead of a dropped connection.
+            self._send_json(400, {"ok": False, "error": str(e) or "pipeline aborted"})
         except (KeyError, ValueError) as e:
-            self.send_error(400, str(e))
-        except Exception as e:                       # noqa: BLE001
-            self.send_error(500, str(e))
+            self._send_json(400, {"ok": False, "error": str(e)})
+        except Exception:                            # noqa: BLE001
+            LOG.exception("Unhandled error while handling %s %s", self.command, self.path)
+            self._send_json(500, {"ok": False, "error": "internal server error"})
 
     def _do_vote(self):
         return record_vote(self._body())
@@ -1055,8 +1217,14 @@ class ViewerHandler(SimpleHTTPRequestHandler):
         Body: {tc, model_name, ext, content_b64}. The mesh is base64 so the
         whole upload is one JSON POST — fine for the prototype's file sizes.
         """
-        b = self._body()
-        blob = base64.b64decode(b.get("content_b64", ""))
+        b = self._body(max_bytes=MAX_UPLOAD_BODY_BYTES)
+        raw_b64 = b.get("content_b64", "")
+        if not isinstance(raw_b64, str) or not raw_b64:
+            raise ValueError("empty upload")
+        try:
+            blob = base64.b64decode(raw_b64, validate=True)
+        except (binascii.Error, ValueError) as exc:
+            raise ValueError("invalid base64 upload payload") from exc
         return save_upload(b.get("tc"), b.get("model_name"),
                            b.get("ext", "glb"), blob)
 
@@ -1102,20 +1270,20 @@ def run_pipeline(limit: int | None = None, force: bool = False,
     manifest = scheduler.load_manifest()
     roster_by_id = scheduler._roster_by_id(manifest)
 
+    cache_mod = _get_cache_module()
     print(f"[L4->L5] streaming each matchup through scheduler -> cache ...")
     ready = cached = 0
     for i, m in enumerate(matchups, 1):
         scheduler.schedule(m, manifest, roster_by_id)   # Layer 4: enrich availability
         if m.status == "ready":
             ready += 1
-            cache.process(m, force=force)        # Layer 5: enrich metrics
+            cache_mod.process(m, force=force)    # Layer 5: enrich metrics
             if m.status == "cached":
                 cached += 1
         if i % 15 == 0 or i == len(matchups):
             print(f"        {i}/{len(matchups)}  (ready={ready}, cached={cached})")
 
-    with open(ENRICHED_PATH, "w") as f:
-        json.dump([m.to_dict() for m in matchups], f, indent=2)
+    _write_json_atomic(ENRICHED_PATH, [m.to_dict() for m in matchups])
     print(f"[out] enriched matchups -> {ENRICHED_PATH}")
 
     # --- Layer 5B: objective scoring (raw metrics -> 0-100 rubric + composite) ---
@@ -1171,6 +1339,10 @@ def launch_viewer(port: int = 8000, host: str = "127.0.0.1",
 
 
 def main() -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
     ap = argparse.ArgumentParser(description="3D Model Eval pipeline driver")
     ap.add_argument("--no-viewer", action="store_true", help="run pipeline only")
     ap.add_argument("--viewer-only", action="store_true",

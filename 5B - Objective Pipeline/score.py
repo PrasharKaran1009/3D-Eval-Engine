@@ -62,7 +62,7 @@ def load_cache() -> dict:
     for mpath in glob.glob(os.path.join(CACHE, "*", "*", "metrics.json")):
         model_id = os.path.basename(os.path.dirname(mpath))
         tc = os.path.basename(os.path.dirname(os.path.dirname(mpath)))
-        with open(mpath) as f:
+        with open(mpath, encoding="utf-8") as f:
             data[tc][model_id] = json.load(f)
     return data
 
@@ -132,16 +132,11 @@ def score_test_case(models: dict) -> dict:
         # non-compensatory: weighted geometric mean
         obj = math.exp(sum(WEIGHTS[k] * math.log(max(dims[k], 1e-9)) for k in WEIGHTS))
         out[i] = {
-            "name": models[i].get("model_name")
-                    or _name_from_metadata(models[i]) or i,
+            "name": models[i].get("model_name") or i,
             "dimensions": {k: round(v, 1) for k, v in dims.items()},
             "obj_score": round(obj, 1),
         }
     return out
-
-
-def _name_from_metadata(metrics: dict):
-    return None   # names live in metadata.json; metrics.json has none -> fall back to id
 
 
 # ---------------------------------------------------------------- orchestrate
@@ -161,7 +156,7 @@ def compute() -> dict:
 
 
 def write(out: dict, path: str = OUT_PATH) -> dict:
-    with open(path, "w") as f:
+    with open(path, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=2)
     return out
 

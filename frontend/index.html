@@ -279,7 +279,7 @@
 
 <div id="foot">
   <button class="btn ghost" id="backBtn">‹ Back</button>
-  <div class="fprog">Step <b id="fstep">1</b> of <b id="ftot">8</b> · <span id="fname"></span></div>
+  <div class="fprog">Step <b id="fstep">1</b> of <b id="ftot">6</b> · <span id="fname"></span></div>
   <div class="spacer" style="flex:1"></div>
   <span id="advReason" class="hintline" style="margin:0 12px 0 0; max-width:46ch; text-align:right; color:var(--lwarn,#e0a32e)"></span>
   <button class="btn primary" id="nextBtn">Continue ›</button>
@@ -381,16 +381,20 @@ function setTCCount(n){
 }
 
 /* ============================================================= *
- *  FAKE / MOCK REST LAYER                                        *
- *  (each returns a Promise, mimicking a network round-trip)     *
+ *  LIVE REST API CLIENT                                         *
  * ============================================================= */
 let LIVE = false;  // flips true once the backend (main.py) answers
 let PENDING = false; // true when a fresh benchmark has no computed results yet
-async function getJSON(url){ const r=await fetch(url); if(!r.ok) throw new Error(url+' → '+r.status); return r.json(); }
+async function _readApiError(r){
+  const raw = await r.text();
+  try{ const j = JSON.parse(raw); if(j && j.error) return j.error; }catch(_){}
+  return raw.slice(0, 160) || r.statusText;
+}
+async function getJSON(url){ const r=await fetch(url); if(!r.ok) throw new Error(url+' → '+r.status+' '+(await _readApiError(r))); return r.json(); }
 async function postJSON(url, body){
   const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},
     body:JSON.stringify(body||{})});
-  if(!r.ok) throw new Error(url+' → '+r.status+' '+(await r.text()).slice(0,160));
+  if(!r.ok) throw new Error(url+' → '+r.status+' '+(await _readApiError(r)));
   return r.json();
 }
 const api = {
@@ -540,6 +544,7 @@ async function boot(){
       state.settings.mcda = st.fusion.mcda_method;
       state.settings.wSub = Math.round(st.fusion.subjective_weight*100);
       state.settings.wObj = 100 - state.settings.wSub;
+      state.settings.pareto = !!st.fusion.pareto_filter;
     }catch(e){}
     const res = await api.results();
     PENDING = !!res.pending;             // fresh benchmark, no votes computed yet
@@ -574,7 +579,7 @@ const defaultState = () => ({
   reg:{ models: [] },                       // user fills by hand: [{name,vendor,credits,endpoint,apiKey}]
                                             // demo mode: catalog entries {name,vendor,credits,catalogId}
   bench:{ cases: [{ id:'TC001', label:'' }] },   // count is asked on the Input step
-  settings:{ wSub:60, wObj:40, mcda:'TOPSIS' },  // handled in the real fusion layer; kept for Results text
+  settings:{ wSub:60, wObj:40, mcda:'TOPSIS', pareto:false },  // handled in the real fusion layer; kept for Results text
   uploads:[],        // BYOM: {name,tc,modelId,model,size,ok,warn,url,ext,isSample}
   inputs:{},         // BYOA: `${tcId}|${modelId}` -> {prompt,seed,guidance}
   stash:{},          // per-mode parking lot so switching mode doesn't destroy work
@@ -592,8 +597,22 @@ function load(){
     return s;
   }catch(e){ return defaultState(); }
 }
-function save(){ const {uploads,...rest}=state; // don't persist blob urls
-  try{ localStorage.setItem(LS_KEY, JSON.stringify({...rest, uploads:uploads.map(u=>({name:u.name,tc:u.tc,modelId:u.modelId,model:u.model,size:u.size,ok:u.ok,warn:u.warn}))})); }catch(e){} }
+function save(){
+  const {uploads, reg, stash, ...rest} = state; // don't persist blob urls or BYOA apiKey secrets
+  const stripKeys = arr => (arr||[]).map(({apiKey, ...m}) => m);
+  const safeStash = {};
+  Object.entries(stash||{}).forEach(([k,v]) => {
+    safeStash[k] = v ? {...v, models: stripKeys(v.models)} : v;
+  });
+  try{
+    localStorage.setItem(LS_KEY, JSON.stringify({
+      ...rest,
+      reg: {...(reg||{}), models: stripKeys((reg||{}).models)},
+      stash: safeStash,
+      uploads: uploads.map(u=>({name:u.name,tc:u.tc,modelId:u.modelId,model:u.model,size:u.size,ok:u.ok,warn:u.warn})),
+    }));
+  }catch(e){}
+}
 
 /* ============================================================= *
  *  STEP DEFINITIONS                                             *
@@ -618,9 +637,6 @@ const navlist = document.getElementById('navlist');
 
 function renderNav(){
   navlist.innerHTML = STEPS.map((s,i)=>{
-    const locked = i>state.maxStep+0 && i>state.step ? '' : ''; // all reachable once visited; keep simple
-    const cls = ['navstep', i===state.step?'active':'', i<state.step||i<=state.maxStep&&i!==state.step?'':''].join(' ');
-    const done = i<state.step ? 'done':'';
     return `<div class="navstep ${i===state.step?'active':''} ${i<=state.maxStep&&i<state.step?'done':''}" data-i="${i}">
       <div class="ni">${i<state.step ? '✓' : (i===0?'★':i)}</div>
       <div><div class="nt">${s.title}</div><div class="ns">${s.sub}</div></div>
@@ -907,14 +923,15 @@ function byomRegistry(el){
   </div>`;
   el.querySelector('#switchPath').onclick=()=>go(0);
   el.querySelectorAll('#mrows input').forEach(inp=>inp.oninput=()=>{
-    state.reg.models[+inp.dataset.i][inp.dataset.f]=inp.value; save();
+    state.reg.models[+inp.dataset.i][inp.dataset.f]=inp.value; save(); refreshAdvanceGate();
   });
   el.querySelectorAll('#mrows [data-del]').forEach(b=>b.onclick=()=>{
-    state.reg.models.splice(+b.dataset.del,1); save(); RENDERERS.registry(el);
+    state.reg.models.splice(+b.dataset.del,1); save(); RENDERERS.registry(el); refreshAdvanceGate();
   });
   el.querySelector('#addm').onclick=()=>{
-    state.reg.models.push({name:'',vendor:'',credits:'',endpoint:'',apiKey:''}); save(); RENDERERS.registry(el);
+    state.reg.models.push({name:'',vendor:'',credits:'',endpoint:'',apiKey:''}); save(); RENDERERS.registry(el); refreshAdvanceGate();
   };
+  refreshAdvanceGate();
 };
 
 /* ---- 2. INPUT — pick #examples, then per-example / per-model input ---- */
@@ -1115,7 +1132,7 @@ function byoaModelRow(tc,m){
         <div class="hintline" style="margin:0 0 10px">params fetched from ${escapeHtml(m.label)}'s API</div>
       </div>
     </div>`;
-  row.querySelectorAll('[data-f]').forEach(inp=>inp.oninput=()=>{ v[inp.dataset.f]=inp.value; save(); });
+  row.querySelectorAll('[data-f]').forEach(inp=>inp.oninput=()=>{ v[inp.dataset.f]=inp.value; save(); refreshAdvanceGate(); });
   return row;
 }
 
@@ -1191,9 +1208,10 @@ async function pushUpload(rec, blob){
   try{
     const label=(validModels().find(m=>m.id===rec.modelId)||{}).label||rec.model||rec.modelId;
     const buf=new Uint8Array(await blob.arrayBuffer());
-    let bin=''; for(let i=0;i<buf.length;i++) bin+=String.fromCharCode(buf[i]);
+    const chunks=[]; const CHUNK=0x8000;
+    for(let i=0;i<buf.length;i+=CHUNK) chunks.push(String.fromCharCode.apply(null, buf.subarray(i, i+CHUNK)));
     const res=await api.upload({ tc:rec.tc, model_name:label, ext:rec.ext,
-      content_b64:btoa(bin) });
+      content_b64:btoa(chunks.join('')) });
     rec.synced=true; rec.serverPath=res.path; save();
   }catch(e){ console.warn('upload sync failed', rec.name, e); rec.warn='not saved to server: '+e.message; save(); }
 }
@@ -1399,7 +1417,7 @@ async function runAndVote(el, byom){
     const r=await api.schedule({});
     fill.style.width='100%';
     line(`<span class="lok">✓ ready — ${r.ready}/${r.matchups} matchups prepared, ${r.viewer_entries} to vote on</span>`);
-    state.scheduled=true; save();
+    state.scheduled=true; save(); refreshAdvanceGate();
     mountVoteViewer(el.querySelector('#votehost'));
     // collapse the prep card once done so voting is the focus
     const pc=el.querySelector('#prepcard'); if(pc){ pc.style.opacity='.6'; }
@@ -1511,7 +1529,7 @@ RENDERERS.results = (el)=>{
       <label class="fld" style="margin:0; min-width:220px"><span class="lt">Subjective weight: <b id="wLbl">${state.settings.wSub}%</b></span>
         <input type="range" id="setW" min="0" max="100" value="${state.settings.wSub}" style="width:100%"></label>
       <label class="fld" style="margin:0"><span class="lt">Pareto filter</span>
-        <select id="setPareto"><option value="0">off</option><option value="1">flag dominated</option></select></label>
+        <select id="setPareto"><option value="0" ${!state.settings.pareto?'selected':''}>off</option><option value="1" ${state.settings.pareto?'selected':''}>flag dominated</option></select></label>
       <button class="btn primary sm" id="applyFusion">Apply &amp; re-fuse</button>
       <span id="fusionMsg" class="hintline" style="margin:0"></span>
     </div>
@@ -1555,11 +1573,12 @@ RENDERERS.results = (el)=>{
     apply.disabled=true; msg.textContent='saving settings…';
     try{
       state.settings.mcda=el.querySelector('#setMethod').value;
-      state.settings.wSub=+wS.value; state.settings.wObj=100-(+wS.value); save();
+      state.settings.wSub=+wS.value; state.settings.wObj=100-(+wS.value);
+      state.settings.pareto=el.querySelector('#setPareto').value==='1'; save();
       await api.saveSettings({ fusion:{
         mcda_method:state.settings.mcda,
         subjective_weight:(+wS.value)/100,
-        pareto_filter: el.querySelector('#setPareto').value==='1' }});
+        pareto_filter: state.settings.pareto }});
       msg.textContent='re-fusing from existing votes…';
       await postJSON('/api/refresh',{});           // hybrid→aggregate→fuse→leaderboard
       const res=await api.results();               // pull fresh numbers
@@ -1591,8 +1610,8 @@ function drawPodium(host){
       ${first?'<div style="font-size:20px;color:var(--gold)">★</div>':'<div style="height:20px"></div>'}
       <div style="width:44px;height:44px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:700;
         background:${first?'var(--gold)':'#1c2432'};color:${first?'#0a0c11':'var(--txt)'};border:1px solid ${first?'var(--gold)':'var(--line2)'}">${r.rank}</div>
-      <div style="font-size:14px;font-weight:650">${m.name||r.model}</div>
-      <div style="font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px">${r.model}</div>
+      <div style="font-size:14px;font-weight:650">${escapeHtml(m.name||r.model)}</div>
+      <div style="font-size:10.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.5px">${escapeHtml(r.model)}</div>
       <div style="font-size:22px;font-weight:740;color:${first?'var(--gold)':'var(--txt)'}">${r.fused.toFixed(0)}</div>
       <div style="width:100%;height:${h.toFixed(0)}px;border-radius:10px 10px 0 0;background:${grad}"></div>
     </div>`;
@@ -1638,21 +1657,6 @@ function renderRichBoard(host, axis){
   }).join('');
 }
 
-function drawBar(host){
-  const data=[...FUSED]; const W=880,H=data.length*46+30, L=170, R=70;
-  const min=Math.min(...data.map(d=>d.fused)), max=Math.max(...data.map(d=>d.fused));
-  const span=(max-min)||1; const bw=W-L-R;
-  const rows=data.map((d,i)=>{
-    const y=i*46+14; const pct=0.18+0.82*(d.fused-min)/span; const w=bw*pct;
-    const c=d.rank===1?'var(--gold)':'#3a5f8f';
-    return `<text x="${L-12}" y="${y+21}" text-anchor="end" font-size="12" fill="#e8ebf2">${d.rank}. ${baseName(d.model)}</text>
-      <rect x="${L}" y="${y+6}" width="${bw}" height="22" rx="6" fill="#0f1420"/>
-      <rect x="${L}" y="${y+6}" width="${w}" height="22" rx="6" fill="${c}"/>
-      <text x="${L+w+8}" y="${y+21}" font-size="12" font-family="ui-monospace,monospace" fill="${d.rank===1?'var(--gold)':'#8a93a6'}">${d.fused.toFixed(0)}</text>`;
-  }).join('');
-  host.innerHTML=`<svg viewBox="0 0 ${W} ${H}" width="100%">${rows}</svg>`;
-}
-
 function drawRadar(host, leg){
   const top=FUSED.slice(0,3).map(d=>d.model);
   const axes=PARAMS; const N=axes.length; const W=440,H=360,cx=W/2,cy=H/2+6,R=125;
@@ -1668,7 +1672,7 @@ function drawRadar(host, leg){
     return `<polygon points="${pts}" fill="${PAL[k]}22" stroke="${PAL[k]}" stroke-width="2"/>`;
   }).join('');
   host.innerHTML=`<svg viewBox="0 0 ${W} ${H}" width="100%" style="max-width:${W}px">${grid}${labels}${polys}</svg>`;
-  leg.innerHTML=top.map((mid,k)=>`<span class="lk"><span class="sw" style="background:${PAL[k]}"></span>${baseName(mid)}</span>`).join('');
+  leg.innerHTML=top.map((mid,k)=>`<span class="lk"><span class="sw" style="background:${PAL[k]}"></span>${escapeHtml(baseName(mid))}</span>`).join('');
 }
 
 function drawScatter(host){
@@ -1723,16 +1727,22 @@ function drawPairwise(host, param){
     return `<td title="${title}" style="background:${bg};color:#0a0c11;font-weight:600">${w}</td>`;
   };
   host.innerHTML=`<table class="tbl" style="min-width:520px;text-align:center">
-    <thead><tr><th style="text-align:left">▼ won / ► lost</th>${order.map(c=>`<th style="text-align:center">${c}</th>`).join('')}</tr></thead>
-    <tbody>${order.map(r=>`<tr><td style="text-align:left"><span class="mid">${r}</span> ${baseName(r)}</td>${order.map(c=>cell(r,c)).join('')}</tr>`).join('')}</tbody>
+    <thead><tr><th style="text-align:left">▼ won / ► lost</th>${order.map(c=>`<th style="text-align:center">${escapeHtml(c)}</th>`).join('')}</tr></thead>
+    <tbody>${order.map(r=>`<tr><td style="text-align:left"><span class="mid">${escapeHtml(r)}</span> ${escapeHtml(baseName(r))}</td>${order.map(c=>cell(r,c)).join('')}</tr>`).join('')}</tbody>
   </table>`;
+}
+
+function csvCell(v){
+  let s = String(v == null ? '' : v);
+  if(/^[=+\-@]/.test(s)) s = "'" + s;          // neutralize spreadsheet formula injection
+  return /[",\r\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
 }
 
 function exportData(fmt){
   let blob;
   if(fmt==='json') blob=new Blob([JSON.stringify(FUSED,null,2)],{type:'application/json'});
   else { const head='rank,model,name,fused,subjective_elo,objective,gen_time_s\n';
-    const body=FUSED.map(r=>{const m=MODELS.find(x=>x.id===r.model);return [r.rank,r.model,m.name,r.fused,r.sub,r.obj,m.credits].join(',');}).join('\n');
+    const body=FUSED.map(r=>{const m=MODELS.find(x=>x.id===r.model)||{};return [r.rank,r.model,m.name||r.model,r.fused,r.sub,r.obj,m.credits||0].map(csvCell).join(',');}).join('\n');
     blob=new Blob([head+body],{type:'text/csv'}); }
   const a=document.createElement('a'); a.href=URL.createObjectURL(blob); a.download='leaderboard.'+fmt; a.click();
 }

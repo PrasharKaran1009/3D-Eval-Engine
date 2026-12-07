@@ -65,7 +65,8 @@ def side_swapped(matchup_id, model_a: str, model_b: str) -> bool:
 def _prompts_by_id(path: str = PROMPTS) -> dict:
     if not os.path.exists(path):
         return {}
-    return {p["id"]: p for p in json.load(open(path)).get("prompts", [])}
+    with open(path, encoding="utf-8") as f:
+        return {p["id"]: p for p in json.load(f).get("prompts", [])}
 
 
 def _vlm_ballots(votes_path: str = VOTES) -> dict:
@@ -73,7 +74,9 @@ def _vlm_ballots(votes_path: str = VOTES) -> dict:
     if not os.path.exists(votes_path):
         return {}
     out: dict = {}
-    for r in json.load(open(votes_path)):
+    with open(votes_path, encoding="utf-8") as f:
+        records = json.load(f)
+    for r in records:
         if str(r.get("voter", "")).startswith("vlm"):
             out[r["matchup_id"]] = r.get("ballots", {})   # last one wins
     return out
@@ -85,7 +88,7 @@ def build(enriched_path: str = ENRICHED, out_path: str = OUT) -> int:
         raise SystemExit(
             f"{enriched_path} not found. Run the pipeline first (python main.py).")
 
-    with open(enriched_path) as f:
+    with open(enriched_path, encoding="utf-8") as f:
         matchups = json.load(f)
 
     vlm = _vlm_ballots()
@@ -122,7 +125,7 @@ def build(enriched_path: str = ENRICHED, out_path: str = OUT) -> int:
             "_swapped": swap,
         })
 
-    with open(out_path, "w") as f:
+    with open(out_path, "w", encoding="utf-8") as f:
         json.dump({"matchups": entries}, f, indent=2)
     return len(entries)
 

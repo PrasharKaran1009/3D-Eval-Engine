@@ -111,8 +111,10 @@ def main() -> None:
     if not (os.path.exists(ELOS_PATH) and os.path.exists(OBJ_PATH)):
         raise SystemExit("Need elos.json (run 6A aggregate.py) and "
                          "objective_scores.json (run 6B score.py) first.")
-    elos = json.load(open(ELOS_PATH))
-    obj = json.load(open(OBJ_PATH))
+    with open(ELOS_PATH, encoding="utf-8") as f:
+        elos = json.load(f)
+    with open(OBJ_PATH, encoding="utf-8") as f:
+        obj = json.load(f)
 
     cfg = settings.load()
     fcfg = cfg["fusion"]
@@ -194,7 +196,8 @@ def main() -> None:
         "sensitivity_ranks": sens,
         "sensitivity_stability": stability,
     }
-    json.dump(out, open(OUT_PATH, "w"), indent=2)
+    with open(OUT_PATH, "w", encoding="utf-8") as f:
+        json.dump(out, f, indent=2)
     _print(out)
     print(f"\n[out] fused scores -> {OUT_PATH}")
 

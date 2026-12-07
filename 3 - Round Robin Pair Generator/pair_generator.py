@@ -49,7 +49,7 @@ def load_models(config_path: str = CONFIG_PATH) -> list[dict]:
     Returns a list of {"id", "name"} dicts. Validates that the declared `n`
     matches the number of entries and that all ids are unique.
     """
-    with open(config_path) as f:
+    with open(config_path, encoding="utf-8") as f:
         cfg = json.load(f)
 
     models = cfg.get("models", [])
@@ -111,7 +111,7 @@ def build_schedule(models: list[dict]) -> dict:
 
 def save_schedule(schedule: dict, out_path: str) -> None:
     """Write the schedule to a JSON file (pretty-printed)."""
-    with open(out_path, "w") as f:
+    with open(out_path, "w", encoding="utf-8") as f:
         json.dump(schedule, f, indent=2)
 
 

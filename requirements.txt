@@ -5,14 +5,9 @@
 trimesh>=4.0        # mesh load, counts, watertight, UV stretch
 numpy>=1.24         # required by trimesh + 6B scoring
 scipy>=1.10         # symmetry KD-tree + rank normalization
-Pillow>=10.0        # REQUIRED, not optional: trimesh decodes GLB textures through
-                    # PIL. Without it every mesh silently reports has_texture=False
-                    # and texture_pixels=None, so 6B's Texturing dimension (35% of
-                    # the objective weight) collapses to UV-stretch alone and the
-                    # has-texture gate / resolution / texel-density metrics go inert.
 pymeshlab>=2022.2   # topology integrity (non-manifold, boundary edges, holes).
-                    # REQUIRED: cache.py and metrics_extractor.py import it at
-                    # module load. Without it Layers 5/6B will not run.
+                    # REQUIRED for extraction: cache.py / metrics_extractor.py
+                    # use it to analyze meshes (lazy-loaded in --viewer-only).
 Pillow>=10.0        # REQUIRED, not optional — and it fails SILENTLY when absent.
                     # trimesh only decodes a GLB's embedded baseColorTexture if
                     # Pillow is importable; with no PIL it hands back a material

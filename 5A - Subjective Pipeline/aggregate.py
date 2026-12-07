@@ -58,7 +58,7 @@ def load_records(path: str) -> list[dict]:
     An explicit --votes path always wins (bypasses this preference).
     """
     if path == VOTES_PATH and os.path.exists(FINAL_VOTES_PATH):
-        with open(FINAL_VOTES_PATH) as f:
+        with open(FINAL_VOTES_PATH, encoding="utf-8") as f:
             payload = json.load(f)
         final = payload.get("final_votes", [])
         if final:
@@ -67,7 +67,7 @@ def load_records(path: str) -> list[dict]:
             return final
     if not os.path.exists(path):
         raise SystemExit(f"{path} not found -- collect votes first (viewer or vlm_judge.py).")
-    with open(path) as f:
+    with open(path, encoding="utf-8") as f:
         return json.load(f)
 
 
@@ -226,7 +226,7 @@ def main() -> None:
 
     records = load_records(args.votes)
     out = compute(records)
-    with open(args.out, "w") as f:
+    with open(args.out, "w", encoding="utf-8") as f:
         json.dump(out, f, indent=2)
     _print_summary(out)
     print(f"\n[out] ELOs -> {args.out}")

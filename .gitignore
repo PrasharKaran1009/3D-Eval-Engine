@@ -102,7 +102,6 @@ enriched_matchups.json
 5A - Subjective Pipeline/final_votes.json
 3 - Round Robin Pair Generator/pairs.json
 3 - Round Robin Pair Generator/matchups.json
-4 - Generation Prep Scheduler/manifest.json
 5A - Subjective Pipeline/viewer_data.json
 5A - Subjective Pipeline/votes_backup.json
 5A - Subjective Pipeline/elos.json
@@ -163,3 +162,6 @@ runs/session/
 !docs/models/
 !docs/models/**/
 !docs/models/**/*.glb
+
+# KSquare Framework Engine (portable, project-agnostic)
+ksquare/

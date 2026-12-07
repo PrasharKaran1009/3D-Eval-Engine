@@ -45,5 +45,5 @@ python3 "7 - Leaderboard/build_leaderboard.py"        # render leaderboard.html
 ```
 
 ## Notes
-- Votes are saved to `5A - Subjective Pipeline/votes.json` (append-only; surviving server restarts). Don't re-vote a matchup — there's no dedup.
+- Live votes are saved to `runs/session/votes.json` (gitignored, seeded from `runs/example/votes.json` on first run; the committed `5A - Subjective Pipeline/votes.json` stays untouched). Re-voting a matchup upserts that voter's ballot on `(matchup_id, voter)`.
 - The VLM judge needs an API key in `.env` (gitignored). Human voting needs no key.

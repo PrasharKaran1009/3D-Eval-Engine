@@ -52,7 +52,7 @@ def load_manifest(path: str = MANIFEST_PATH) -> dict:
     the scheduler is usable standalone.
     """
     if os.path.exists(path):
-        with open(path) as f:
+        with open(path, encoding="utf-8") as f:
             return json.load(f)
     # Fallback: build the index live.
     roster = asset_indexer.load_roster()
@@ -69,10 +69,6 @@ def load_manifest(path: str = MANIFEST_PATH) -> dict:
             "Cannot build manifest cleanly:\n  " + "\n  ".join(fatal)
         )
     return {"assets": index}
-
-
-def _lookup(assets: dict, prompt_id: str, model_id: str) -> str | None:
-    return assets.get(prompt_id, {}).get(model_id)
 
 
 def schedule(matchup: Matchup, manifest: dict | None = None,

@@ -87,11 +87,13 @@ def main() -> None:
     if not os.path.exists(args.votes):
         raise SystemExit(f"{args.votes} not found — collect votes first "
                          "(viewer and/or vlm_judge.py).")
-    records = json.load(open(args.votes))
+    with open(args.votes, encoding="utf-8") as f:
+        records = json.load(f)
     final, summary = resolve(records)
-    json.dump({"rule": "human review overrides VLM first pass",
-               "summary": summary, "final_votes": final},
-              open(args.out, "w"), indent=2)
+    with open(args.out, "w", encoding="utf-8") as f:
+        json.dump({"rule": "human review overrides VLM first pass",
+                   "summary": summary, "final_votes": final},
+                  f, indent=2)
 
     rev = summary["human_override"] + summary["human_only"]
     print("=== Hybrid resolution (VLM first pass -> human review -> final) ===")
